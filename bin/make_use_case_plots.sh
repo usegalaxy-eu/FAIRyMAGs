@@ -15,6 +15,12 @@
 #   bin/make_use_case_plots.sh                      # every ready setup
 #   bin/make_use_case_plots.sh bee-gut-microbiome/multi
 #   bin/make_use_case_plots.sh --force aeromicrobiome/megahit   # skip the campaign check
+#   bin/make_use_case_plots.sh --partial            # draw what the exported tables allow
+#
+# --partial skips the four-stage check and draws every plot whose input tables
+# are already in the setup folder (only campaign exports live there; the old
+# tables are in archive/use-cases/). Plots of a setup go into a partial/ folder
+# and are replaced by the full set once all stages are exported.
 #
 # Environment:
 #   MAGS_VIS   mags-visualization executable (default: the mags-vis-dev conda env)
@@ -46,12 +52,14 @@ RUNS=(
 
 check=false
 force=false
+partial=false
 selected=()
 for arg in "$@"; do
   case $arg in
     --check) check=true ;;
     --force) force=true ;;
-    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --partial) partial=true; force=true ;;
+    -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "Unknown option $arg" >&2; exit 2 ;;
     *) selected+=("${arg%/}") ;;
   esac
@@ -116,9 +124,11 @@ for run in "${selected[@]}"; do
   case=${run%%/*} setup=${run#*/}
   d=$DATA_ROOT/$run
   out=$OUT_ROOT/$run
+  if $partial; then out=$OUT_ROOT/$run/partial; fi
+  [ -d "$d" ] || { skipped+=("$run: no tables yet"); continue; }
   missing=()
   for t in "${TABLES[@]}"; do [ -s "$d/$t" ] || missing+=("$t"); done
-  if [ ${#missing[@]} -gt 0 ]; then
+  if [ ${#missing[@]} -gt 0 ] && ! $partial; then
     skipped+=("$run: missing ${missing[*]}"); continue
   fi
   if ! $force && ! reason=$(campaign_ready "$case" "$setup"); then
@@ -131,30 +141,40 @@ for run in "${selected[@]}"; do
   metadata_args "$case" "$d" "$tmp"
   log=$out/mags-visualization.log
   : > "$log"
+  have() {  # all named tables present (always true outside --partial)
+    local t; for t in "$@"; do [ -s "$d/$t" ] || return 1; done
+  }
   step() {  # run one subcommand, keep going if it fails
     if "$MAGS_VIS" "$@" -o "$out" >> "$log" 2>&1; then echo "   ok   $1"; else echo "   FAIL $1 (see ${log#$REPO/})"; return 1; fi
   }
+  want() {  # $1 required tables; skip the plot when one is missing (--partial)
+    local t
+    for t in $1; do
+      if ! have "$t"; then echo "   skip $2 (no $t yet)"; return 0; fi
+    done
+    shift; step "$@"
+  }
   ok=true
-  step overview-figure --gtdb "$d/gtdb.tsv" --coverm "$d/coverm.tsv" --checkm2 "$d/checkm2.tsv" \
+  want "gtdb.tsv coverm.tsv checkm2.tsv drep.tsv kegg_pathway_completeness.tsv" overview-figure --gtdb "$d/gtdb.tsv" --coverm "$d/coverm.tsv" --checkm2 "$d/checkm2.tsv" \
        --drep "$d/drep.tsv" --pathways "$d/kegg_pathway_completeness.tsv" \
        "${META[@]}" "${OVERVIEW_EXTRA[@]}" --flow_drop_unclassified --format "${FORMATS[@]}" || ok=false
   # Abundance, quality and function in both styles: classic and as the overview panel.
-  step sample-heatmap --coverm "$d/coverm.tsv" --gtdb "$d/gtdb.tsv" "${META[@]}" --tax_level phylum || ok=false
-  step sample-heatmap --style overview --coverm "$d/coverm.tsv" --gtdb "$d/gtdb.tsv" \
+  want "coverm.tsv gtdb.tsv" sample-heatmap --coverm "$d/coverm.tsv" --gtdb "$d/gtdb.tsv" "${META[@]}" --tax_level phylum || ok=false
+  want "coverm.tsv gtdb.tsv" sample-heatmap --style overview --coverm "$d/coverm.tsv" --gtdb "$d/gtdb.tsv" \
        "${META[@]}" "${OVERVIEW_EXTRA[@]}" --width_cm 12 || ok=false
-  step comp-conta --tools checkm2 --checkm2 "$d/checkm2.tsv" --mode quality || ok=false
-  step comp-conta --style overview --tools checkm2 --checkm2 "$d/checkm2.tsv" --mq_contamination 10 || ok=false
+  want "checkm2.tsv" comp-conta --tools checkm2 --checkm2 "$d/checkm2.tsv" --mode quality || ok=false
+  want "checkm2.tsv" comp-conta --style overview --tools checkm2 --checkm2 "$d/checkm2.tsv" --mq_contamination 10 || ok=false
   # Static: the overview-style flow diagram. The classic Sankey stays
   # interactive HTML (its static export needs kaleido).
-  step taxa-sankey --style overview --gtdb "$d/gtdb.tsv" --flow_drop_unclassified --format png || ok=false
-  step taxa-sankey --gtdb "$d/gtdb.tsv" --order_links --font_size 14 --format html || ok=false
-  step drep-cluster-annot --drep "$d/drep.tsv" --gtdb "$d/gtdb.tsv" --checkm2 "$d/checkm2.tsv" \
+  want "gtdb.tsv" taxa-sankey --style overview --gtdb "$d/gtdb.tsv" --flow_drop_unclassified --format png || ok=false
+  want "gtdb.tsv" taxa-sankey --gtdb "$d/gtdb.tsv" --order_links --font_size 14 --format html || ok=false
+  want "drep.tsv gtdb.tsv checkm2.tsv quast.tsv bakta.tsv" drep-cluster-annot --drep "$d/drep.tsv" --gtdb "$d/gtdb.tsv" --checkm2 "$d/checkm2.tsv" \
        --quast "$d/quast.tsv" --bakta "$d/bakta.tsv" --top_n 30 || ok=false
-  step drep-cluster-func --drep "$d/drep.tsv" --gtdb "$d/gtdb.tsv" \
+  want "drep.tsv gtdb.tsv kegg_pathway_completeness.tsv" drep-cluster-func --drep "$d/drep.tsv" --gtdb "$d/gtdb.tsv" \
        --pathways "$d/kegg_pathway_completeness.tsv" --top_n 30 || ok=false
-  step drep-cluster-func --style overview --drep "$d/drep.tsv" --gtdb "$d/gtdb.tsv" \
+  want "drep.tsv gtdb.tsv kegg_pathway_completeness.tsv" drep-cluster-func --style overview --drep "$d/drep.tsv" --gtdb "$d/gtdb.tsv" \
        --pathways "$d/kegg_pathway_completeness.tsv" --top_n 20 || ok=false
-  step pathway-module-heatmap --drep "$d/drep.tsv" --gtdb "$d/gtdb.tsv" \
+  want "drep.tsv gtdb.tsv kegg_pathway_completeness.tsv" pathway-module-heatmap --drep "$d/drep.tsv" --gtdb "$d/gtdb.tsv" \
        --pathways "$d/kegg_pathway_completeness.tsv" || ok=false
   if $ok; then plotted+=("$run"); else failed+=("$run"); fi
 done

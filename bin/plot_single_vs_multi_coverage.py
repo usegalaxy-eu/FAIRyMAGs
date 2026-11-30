@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Compare single- and multi-coverage binning of one use case.
+"""Compare two setups of one use case (default: single- vs multi-coverage binning).
 
 Panel A: high- and medium-quality MAGs after dereplication per setup.
 Panel B: CheckM2 completeness vs contamination of those MAGs.
 Panel C: medium- and high-quality MAGs per GTDB genus.
 Panel D: GTDB species recovered by one or both setups.
+Panels C and D are drawn only when both setups have gtdb.tsv.
 
 Reads <data_dir>/{single,multi}/checkm2.tsv and gtdb.tsv (CheckM2 quality and
 GTDB-Tk classification of the dereplicated MAGs, as exported by the campaign)
@@ -13,6 +14,9 @@ and writes <out>.png and <out>.svg.
     python bin/plot_single_vs_multi_coverage.py                   # bee gut defaults
     python bin/plot_single_vs_multi_coverage.py --data-dir data/use-cases/<case> \
         --out results/use-cases/<case>/single_vs_multi_coverage --title "<case>"
+    python bin/plot_single_vs_multi_coverage.py --data-dir data/use-cases/aeromicrobiome \
+        --setups megahit metaspades --labels MEGAHIT metaSPAdes \
+        --out results/use-cases/aeromicrobiome/megahit_vs_metaspades --title "..."
 """
 
 import argparse
@@ -27,21 +31,29 @@ from matplotlib.patches import Patch  # noqa: E402
 
 INK, INK2, GRID, SURF = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
 HQC, MQC = "#1c5cab", "#86b6ef"
-COLORS = {"Single-coverage": "#2a78d6", "Multi-coverage": "#eb6834"}
+SETUP_COLORS = ["#2a78d6", "#eb6834"]
+COLORS = {}
 
 
-def load(data_dir):
+def load(data_dir, setups=("single", "multi"), labels=("Single-coverage", "Multi-coverage")):
+    import os
     data = {}
-    for label, setup in [("Single-coverage", "single"), ("Multi-coverage", "multi")]:
+    COLORS.clear()
+    COLORS.update(zip(labels, SETUP_COLORS))
+    for label, setup in zip(labels, setups):
         ck = pd.read_csv(f"{data_dir}/{setup}/checkm2.tsv", sep="\t")
         hq = (ck.Completeness >= 90) & (ck.Contamination <= 5)
         mq = (ck.Completeness >= 50) & (ck.Contamination <= 10) & ~hq
-        gt = pd.read_csv(f"{data_dir}/{setup}/gtdb.tsv", sep="\t")
+        gtdb = f"{data_dir}/{setup}/gtdb.tsv"
+        if not os.path.exists(gtdb):
+            data[label] = dict(hq=int(hq.sum()), mq=int(mq.sum()), n=len(ck), good=ck[hq | mq], taxonomy=False)
+            continue
+        gt = pd.read_csv(gtdb, sep="\t")
         ck = ck.merge(gt[["user_genome", "classification"]], left_on="Name", right_on="user_genome", how="left")
         ranks = ck.classification.fillna("").str.split(";", expand=True).reindex(columns=range(7))
         for i, rank in enumerate(["domain", "phylum", "class", "order", "family", "genus", "species"]):
             ck[rank] = ranks[i].fillna("").str.replace(r"^[a-z]__", "", regex=True)
-        data[label] = dict(hq=int(hq.sum()), mq=int(mq.sum()), n=len(ck), good=ck[hq | mq])
+        data[label] = dict(hq=int(hq.sum()), mq=int(mq.sum()), n=len(ck), good=ck[hq | mq], taxonomy=True)
     return data
 
 
@@ -49,10 +61,16 @@ def plot(data, out, title):
     plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 9, "axes.edgecolor": INK2,
                          "axes.labelcolor": INK, "xtick.color": INK2, "ytick.color": INK2,
                          "axes.linewidth": 0.6})
-    fig = plt.figure(figsize=(9, 9.6), facecolor=SURF)
-    gs = fig.add_gridspec(2, 2, width_ratios=[1, 1.15], height_ratios=[3.6, 5.6], wspace=0.42, hspace=0.62)
-    a, b, c, dd = (fig.add_subplot(gs[i]) for i in range(4))
-    for ax in (a, b, c, dd):
+    taxonomy = all(d["taxonomy"] for d in data.values())
+    if taxonomy:
+        fig = plt.figure(figsize=(9, 9.6), facecolor=SURF)
+        gs = fig.add_gridspec(2, 2, width_ratios=[1, 1.15], height_ratios=[3.6, 5.6], wspace=0.42, hspace=0.62)
+        a, b, c, dd = (fig.add_subplot(gs[i]) for i in range(4))
+    else:
+        fig = plt.figure(figsize=(9, 3.6), facecolor=SURF)
+        gs = fig.add_gridspec(1, 2, width_ratios=[1, 1.15], wspace=0.42)
+        a, b = (fig.add_subplot(gs[i]) for i in range(2))
+    for ax in fig.axes:
         ax.set_facecolor(SURF)
         ax.spines[["top", "right"]].set_visible(False)
 
@@ -63,9 +81,14 @@ def plot(data, out, title):
         d = data[label]
         a.barh(yi, d["hq"], height=0.42, color=HQC, edgecolor=SURF, linewidth=2)
         a.barh(yi, d["mq"], left=d["hq"], height=0.42, color=MQC, edgecolor=SURF, linewidth=2)
-        a.text(d["hq"] / 2, yi, str(d["hq"]), ha="center", va="center", color="white", fontweight="bold")
-        a.text(d["hq"] + d["mq"] / 2, yi, str(d["mq"]), ha="center", va="center", color=INK)
-        a.text(d["hq"] + d["mq"] + xmax * 0.02, yi, f"{d['hq'] + d['mq']}  (of {d['n']} MAGs)",
+        wide = xmax * 1.6 * 0.06  # narrower segments get their count in the total label
+        if d["hq"] >= wide:
+            a.text(d["hq"] / 2, yi, str(d["hq"]), ha="center", va="center", color="white", fontweight="bold")
+        if d["mq"] >= wide:
+            a.text(d["hq"] + d["mq"] / 2, yi, str(d["mq"]), ha="center", va="center", color=INK)
+        detail = ", ".join(f"{d[k]} {k.upper()}" for k in ("hq", "mq") if d[k] < wide)
+        a.text(d["hq"] + d["mq"] + xmax * 0.02, yi,
+               f"{d['hq'] + d['mq']}  ({detail + ', ' if detail else ''}of {d['n']} MAGs)",
                va="center", color=INK2, fontsize=8)
     a.set_yticks(y, labels)
     a.tick_params(axis="y", length=0)
@@ -97,9 +120,9 @@ def plot(data, out, title):
              title="Medium + high quality MAGs", title_fontsize=7.5)
     b.set_title("B  CheckM2 estimates", loc="left", fontsize=10, fontweight="bold", color=INK)
 
-    taxonomy_panels(c, dd, data, labels)
-
-    fig.suptitle(title, x=0.02, ha="left", fontsize=9, color=INK2, y=0.93)
+    if taxonomy:
+        taxonomy_panels(c, dd, data, labels)
+    fig.suptitle(title, x=0.02, ha="left", fontsize=9, color=INK2, y=0.93 if taxonomy else 1.02)
     for ext in ("png", "svg"):
         fig.savefig(f"{out}.{ext}", dpi=300, bbox_inches="tight", facecolor=SURF)
 
@@ -129,9 +152,12 @@ def taxonomy_panels(c, d, data, labels):
     novel = {label: int((g.species == "").sum()) for label, g in good.items()}
     only = {label: sp[label] - sp[other] for label, other in zip(labels, labels[::-1])}
     shared = sp[labels[0]] & sp[labels[1]]
-    rows = [(f"Only {labels[0].split('-')[0].lower()}", len(only[labels[0]]), COLORS[labels[0]]),
+    def short(label):
+        return label.removesuffix("-coverage").lower() if label.endswith("-coverage") else label
+
+    rows = [(f"Only {short(labels[0])}", len(only[labels[0]]), COLORS[labels[0]]),
             ("Both setups", len(shared), INK2),
-            (f"Only {labels[1].split('-')[0].lower()}", len(only[labels[1]]), COLORS[labels[1]])]
+            (f"Only {short(labels[1])}", len(only[labels[1]]), COLORS[labels[1]])]
     yy = np.arange(len(rows))[::-1] + 2.2
     for yi, (name, n, col) in zip(yy, rows):
         d.barh(yi, n, height=0.6, color=col, edgecolor=SURF, linewidth=2)
@@ -155,7 +181,7 @@ def taxonomy_panels(c, d, data, labels):
     extra = sorted(only[labels[1]]) or sorted(only[labels[0]])
     who = labels[1] if only[labels[1]] else labels[0]
     if extra:
-        d.text(0.0, -0.13, f"Species only in {who.lower()}:\n" + "\n".join(extra), transform=d.transAxes,
+        d.text(0.0, -0.13, f"Species only in {short(who)}:\n" + "\n".join(extra), transform=d.transAxes,
                va="top", ha="left", fontsize=7, style="italic", color=INK2, linespacing=1.35)
     d.set_title("D  GTDB species recovered", loc="left", fontsize=10, fontweight="bold", color=INK)
 
@@ -163,8 +189,10 @@ def taxonomy_panels(c, d, data, labels):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data-dir", default="data/use-cases/bee-gut-microbiome")
+    parser.add_argument("--setups", nargs=2, default=["single", "multi"], help="setup folders under --data-dir")
+    parser.add_argument("--labels", nargs=2, default=["Single-coverage", "Multi-coverage"])
     parser.add_argument("--out", default="results/use-cases/bee-gut-microbiome/single_vs_multi_coverage")
     parser.add_argument("--title", default="Bee gut microbiome (21 samples) · IWC MAGs generation v1.0 · "
                                            "single- vs multi-coverage binning")
     args = parser.parse_args()
-    plot(load(args.data_dir), args.out, args.title)
+    plot(load(args.data_dir, args.setups, args.labels), args.out, args.title)

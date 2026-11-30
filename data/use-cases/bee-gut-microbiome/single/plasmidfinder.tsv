@@ -1,0 +1,8 @@
+Sample	Database	Plasmid	Identity	Query / Template length	Contig	Position in contig	Note	Accession number
+SRR24759597_binette_bin9.fasta	enterobacteriales	IncFII(pKP91)	100.0	230 / 230	k141_305165	3409..3638		CP000966
+SRR24759599_binette_bin30.fasta	enterobacteriales	IncR	99.6	251 / 251	k141_110624	563..813		DQ449578
+SRR24759600_binette_bin95.fasta	Inc18	repUS11	96.28	1506 / 1506	k141_316547	476..1981	AE016832	
+SRR24759610_binette_bin1.fasta	Rep_trans	repUS43	99.92	1206 / 1206	k141_196392	1437..2642	CDS12738(DOp1)	CP003584
+SRR24759610_binette_bin64.fasta	Inc18	repUS11	97.01	1506 / 1506	k141_651854	3977..5482	AE016832	
+SRR24759613_binette_bin77.fasta	Inc18	repUS11	97.01	1506 / 1506	k141_85041	4014..5519	AE016832	
+SRR24759613_binette_bin77.fasta	Rep_trans	repUS43	100.0	1206 / 1206	k141_669906	7762..8967	CDS12738(DOp1)	CP003584

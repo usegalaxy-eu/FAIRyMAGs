@@ -95,6 +95,12 @@ metadata_args() {  # $1 use case, $2 data dir, $3 tmp dir
       OVERVIEW_EXTRA=() ;;
     *) META=(); OVERVIEW_EXTRA=() ;;
   esac
+  # Taxonomy flow ranks: phylum to genus by default. Macroalgal has ~250
+  # genera, so its flow stops at order to stay readable.
+  case $1 in
+    macroalgal-epiphytic-microbiome) FLOW=(--flow_ranks phylum order) ;;
+    *) FLOW=() ;;
+  esac
 }
 
 # 0 when all four stages of the setup are exported (table-exports/<stage>.json).
@@ -157,25 +163,26 @@ for run in "${selected[@]}"; do
   ok=true
   want "gtdb.tsv coverm.tsv checkm2.tsv drep.tsv kegg_pathway_completeness.tsv" overview-figure --gtdb "$d/gtdb.tsv" --coverm "$d/coverm.tsv" --checkm2 "$d/checkm2.tsv" \
        --drep "$d/drep.tsv" --pathways "$d/kegg_pathway_completeness.tsv" \
-       "${META[@]}" "${OVERVIEW_EXTRA[@]}" --flow_drop_unclassified --format "${FORMATS[@]}" || ok=false
-  # Abundance, quality and function in both styles: classic and as the overview panel.
-  want "coverm.tsv gtdb.tsv" sample-heatmap --coverm "$d/coverm.tsv" --gtdb "$d/gtdb.tsv" "${META[@]}" --tax_level phylum || ok=false
+       "${META[@]}" "${OVERVIEW_EXTRA[@]}" "${FLOW[@]}" --flow_drop_unclassified --format "${FORMATS[@]}" || ok=false
+  # Every other plot fits one A4 page (17 cm wide, at most ~24 cm high; the dRep
+  # cluster plot is landscape). The overview figure keeps all four panels (A-D);
+  # with the taxonomy flow it is ~30-35 cm tall, mags-visualization stacks the
+  # panels and has no option to make it shorter. Large classic duplicates of the
+  # overview-style plots are not drawn.
   want "coverm.tsv gtdb.tsv" sample-heatmap --style overview --coverm "$d/coverm.tsv" --gtdb "$d/gtdb.tsv" \
        "${META[@]}" "${OVERVIEW_EXTRA[@]}" --width_cm 12 || ok=false
   want "checkm2.tsv" comp-conta --tools checkm2 --checkm2 "$d/checkm2.tsv" --mode quality || ok=false
   want "checkm2.tsv" comp-conta --style overview --tools checkm2 --checkm2 "$d/checkm2.tsv" --mq_contamination 10 || ok=false
   # Static: the overview-style flow diagram. The classic Sankey stays
   # interactive HTML (its static export needs kaleido).
-  want "gtdb.tsv" taxa-sankey --style overview --gtdb "$d/gtdb.tsv" --flow_drop_unclassified --format png || ok=false
+  want "gtdb.tsv" taxa-sankey --style overview --gtdb "$d/gtdb.tsv" "${FLOW[@]}" --flow_drop_unclassified --format png || ok=false
   want "gtdb.tsv" taxa-sankey --gtdb "$d/gtdb.tsv" --order_links --font_size 14 --format html || ok=false
   want "drep.tsv gtdb.tsv checkm2.tsv quast.tsv bakta.tsv" drep-cluster-annot --drep "$d/drep.tsv" --gtdb "$d/gtdb.tsv" --checkm2 "$d/checkm2.tsv" \
        --quast "$d/quast.tsv" --bakta "$d/bakta.tsv" --top_n 30 || ok=false
-  want "drep.tsv gtdb.tsv kegg_pathway_completeness.tsv" drep-cluster-func --drep "$d/drep.tsv" --gtdb "$d/gtdb.tsv" \
-       --pathways "$d/kegg_pathway_completeness.tsv" --top_n 30 || ok=false
   want "drep.tsv gtdb.tsv kegg_pathway_completeness.tsv" drep-cluster-func --style overview --drep "$d/drep.tsv" --gtdb "$d/gtdb.tsv" \
        --pathways "$d/kegg_pathway_completeness.tsv" --top_n 20 || ok=false
   want "drep.tsv gtdb.tsv kegg_pathway_completeness.tsv" pathway-module-heatmap --drep "$d/drep.tsv" --gtdb "$d/gtdb.tsv" \
-       --pathways "$d/kegg_pathway_completeness.tsv" || ok=false
+       --pathways "$d/kegg_pathway_completeness.tsv" --top_representatives 30 --fig_size 15 19 --row_fontsize 6 || ok=false
   if $ok; then plotted+=("$run"); else failed+=("$run"); fi
 done
 

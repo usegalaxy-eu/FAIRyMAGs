@@ -92,7 +92,8 @@ metadata_args() {  # $1 use case, $2 data dir, $3 tmp dir
     aeromicrobiome)
       META=(--metadata "$REPO/data/use-cases/aeromicrobiome/metadata.tsv"
             --meta_cols "Geographic origin of the air mass" Condition Season)
-      OVERVIEW_EXTRA=() ;;
+      # the full column name does not fit next to the 12 cm sample heatmap
+      OVERVIEW_EXTRA=(--meta_labels "Air mass origin" Condition Season) ;;
     *) META=(); OVERVIEW_EXTRA=() ;;
   esac
   # Taxonomy flow ranks: phylum to genus by default. Macroalgal has ~250

@@ -53,6 +53,9 @@ def load(data_dir, setups=("single", "multi"), labels=("Single-coverage", "Multi
         ranks = ck.classification.fillna("").str.split(";", expand=True).reindex(columns=range(7))
         for i, rank in enumerate(["domain", "phylum", "class", "order", "family", "genus", "species"]):
             ck[rank] = ranks[i].fillna("").str.replace(r"^[a-z]__", "", regex=True)
+        # GTDB-Tk writes "Unclassified [Bacteria|Archaea]" when it cannot place a
+        # genome (no or too few marker genes); those are not novel taxa.
+        ck["placed"] = ck.classification.fillna("").str.startswith("d__")
         data[label] = dict(hq=int(hq.sum()), mq=int(mq.sum()), n=len(ck), good=ck[hq | mq], taxonomy=True)
     return data
 
@@ -130,7 +133,9 @@ def plot(data, out, title):
 def taxonomy_panels(c, d, data, labels):
     """C: MAGs per genus (grouped bars). D: species overlap."""
     good = {label: data[label]["good"] for label in labels}
-    genus = pd.DataFrame({label: g.genus.replace("", "Unclassified").value_counts() for label, g in good.items()})
+    def genus_label(g):
+        return g.genus.where(g.genus != "", "Unclassified genus").where(g.placed, "Not placed by GTDB-Tk")
+    genus = pd.DataFrame({label: genus_label(g).value_counts() for label, g in good.items()})
     genus = genus.fillna(0).astype(int)
     genus = genus.assign(total=genus.sum(axis=1)).sort_values(["total"] + labels, ascending=False).drop(columns="total")
     y = np.arange(len(genus))[::-1]
@@ -149,7 +154,8 @@ def taxonomy_panels(c, d, data, labels):
     c.set_title("C  MAGs per GTDB genus", loc="left", fontsize=10, fontweight="bold", color=INK)
 
     sp = {label: set(g.species) - {""} for label, g in good.items()}
-    novel = {label: int((g.species == "").sum()) for label, g in good.items()}
+    novel = {label: int((g.placed & (g.species == "")).sum()) for label, g in good.items()}
+    unplaced = {label: int((~g.placed).sum()) for label, g in good.items()}
     only = {label: sp[label] - sp[other] for label, other in zip(labels, labels[::-1])}
     shared = sp[labels[0]] & sp[labels[1]]
     def short(label):
@@ -164,16 +170,23 @@ def taxonomy_panels(c, d, data, labels):
         d.text(n + 0.6, yi, str(n), va="center", color=INK, fontsize=8)
     for yi, label in zip([1, 0], labels):
         d.barh(yi, novel[label], height=0.6, color="white", edgecolor=COLORS[label], linewidth=1.2, hatch="////")
-        d.text(novel[label] + 0.6, yi, str(novel[label]), va="center", color=INK, fontsize=8)
+        d.barh(yi, unplaced[label], left=novel[label], height=0.6, color="#d9d8d4", edgecolor=SURF, linewidth=1.2)
+        n_all = novel[label] + unplaced[label]
+        d.text(n_all + 0.6, yi, f"{novel[label]} novel + {unplaced[label]} not placed" if unplaced[label] else str(n_all),
+               va="center", color=INK, fontsize=8)
     d.set_yticks(list(yy) + [1, 0], [r[0] for r in rows] + [f"{label}" for label in labels], fontsize=8)
     d.tick_params(axis="y", length=0)
     d.axhline(1.6, color=GRID, lw=0.8)
     d.text(1.0, 4.75, "Named GTDB species", transform=d.get_yaxis_transform(), ha="right",
            va="bottom", fontsize=7.5, color=INK2)
-    d.text(1.0, 1.45, "MAGs without a GTDB species (novel)", transform=d.get_yaxis_transform(), ha="right",
+    d.text(1.0, 1.45, "MAGs without a GTDB species", transform=d.get_yaxis_transform(), ha="right",
            va="bottom", fontsize=7.5, color=INK2)
     d.set_ylim(-0.6, 5.0)
-    d.set_xlim(0, max(len(shared), *novel.values()) * 1.25)
+    d.set_xlim(0, max(len(shared), *(novel[k] + unplaced[k] for k in labels)) * 1.25)
+    if any(unplaced.values()):
+        d.legend([Patch(facecolor="white", edgecolor=INK2, hatch="////"), Patch(color="#d9d8d4")],
+                 ["Placed, no named species (novel)", "Not placed by GTDB-Tk (no/too few markers)"],
+                 frameon=False, fontsize=7, loc="upper center", bbox_to_anchor=(0.5, -0.16))
     d.set_xlabel("Species / MAGs")
     d.xaxis.grid(True, color=GRID, lw=0.6)
     d.set_axisbelow(True)

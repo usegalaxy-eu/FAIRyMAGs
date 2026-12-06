@@ -1,0 +1,11 @@
+{
+  "history_id": "11ac94870d0bb33ab7243adfbeb8997b",
+  "selected_id": "40160950115d555ebc825dbb9f57ff0a",
+  "tag": "kegg-contig-table",
+  "dataset_id": null,
+  "dataset_ids": [
+    "40160950115d555ebc825dbb9f57ff0a"
+  ],
+  "bytes": 1681251,
+  "sha256": "cc3a6c045d0cdf7232d65e1a86fcf973f3c9362df73e1d113898557023243ac7"
+}

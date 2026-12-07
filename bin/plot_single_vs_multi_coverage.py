@@ -194,7 +194,8 @@ def taxonomy_panels(c, d, data, labels):
     extra = sorted(only[labels[1]]) or sorted(only[labels[0]])
     who = labels[1] if only[labels[1]] else labels[0]
     if extra:
-        d.text(0.0, -0.13, f"Species only in {short(who)}:\n" + "\n".join(extra), transform=d.transAxes,
+        # below the novel/not-placed legend when there is one, so the two do not overlap
+        d.text(0.0, -0.27 if any(unplaced.values()) else -0.13, f"Species only in {short(who)}:\n" + "\n".join(extra), transform=d.transAxes,
                va="top", ha="left", fontsize=7, style="italic", color=INK2, linespacing=1.35)
     d.set_title("D  GTDB species recovered", loc="left", fontsize=10, fontweight="bold", color=INK)
 

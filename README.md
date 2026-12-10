@@ -122,7 +122,7 @@ We developed a machine learning framework to predict memory requirements for Met
 | MaAsLin 2 | | Multivariable associations with linear models | [UseGalaxy.eu](https://usegalaxy.eu/?tool_id=toolshed.g2.bx.psu.edu%2Frepos%2Fiuc%2Fmaaslin2%2Fmaaslin2%2F1.18.0%2Bgalaxy0&version=latest) |
 | MaAsLin 3 | | Multivariable associations with linear models (v3) | [UseGalaxy.eu](https://usegalaxy.eu/?tool_id=toolshed.g2.bx.psu.edu%2Frepos%2Fiuc%2Fmaaslin3%2Fmaaslin3%2F0.99.16%2Bgalaxy0&version=latest) |
 
-Releases as on [IWC](https://github.com/galaxyproject/iwc) `main` of 2026-11-21. The read grouping that earlier versions needed as a separate tool is now part of MAGs generation.
+Releases as on [IWC](https://github.com/galaxyproject/iwc) `main` of 2026-12-10. The read grouping that earlier versions needed as a separate tool is now part of MAGs generation.
 
 ---
 
@@ -156,20 +156,20 @@ Install in a conda environment:
 
 ### Benchmarking
 
-* Follow the step-by-step guide in the [bin/README.md](bin/README.md)
+* Follow the steps in [bin/README.md](bin/README.md#reproduce-the-benchmark)
 
 ### Use cases
 
-Four real-world datasets were analysed with the workflows above (QC, host removal, MAGs generation 1.0, then the three annotation workflows), in one or two configurations each:
+Four real-world datasets were analysed with short-read quality control and trimming 0.6, host or contamination removal on short reads 0.6, MAGs generation 1.0, MAGs taxonomy annotation 0.6, MAG genome annotation parallel 0.7 and functional annotation of sequences 0.5, in one or two setups each:
 
-| Use case | Configurations | Tables | Plots |
+| Use case | Setups | Tables | Plots |
 |---|---|---|---|
 | Macroalgal epiphytic microbiome | single-coverage binning | [`data/use-cases/macroalgal-epiphytic-microbiome/`](data/use-cases/macroalgal-epiphytic-microbiome) | [`results/use-cases/macroalgal-epiphytic-microbiome/`](results/use-cases/macroalgal-epiphytic-microbiome) |
 | Bee gut microbiome | single- vs multi-coverage binning | [`data/use-cases/bee-gut-microbiome/`](data/use-cases/bee-gut-microbiome) | [`results/use-cases/bee-gut-microbiome/`](results/use-cases/bee-gut-microbiome) |
-| Termite head microbiome | grouped vs individual samples | [`data/use-cases/termite-head-microbiome/`](data/use-cases/termite-head-microbiome) | [`results/use-cases/termite-head-microbiome/`](results/use-cases/termite-head-microbiome) |
+| Termite head microbiome | individual assembly vs grouped co-assembly | [`data/use-cases/termite-head-microbiome/`](data/use-cases/termite-head-microbiome) | [`results/use-cases/termite-head-microbiome/`](results/use-cases/termite-head-microbiome) |
 | Aeromicrobiome | MEGAHIT vs metaSPAdes assembly | [`data/use-cases/aeromicrobiome/`](data/use-cases/aeromicrobiome) | [`results/use-cases/aeromicrobiome/`](results/use-cases/aeromicrobiome) |
 
-Each configuration has its own folder (`<use case>/<configuration>/`). The plots are made with [MAGs-visualization](https://github.com/usegalaxy-eu/MAGs-visualization) by [`bin/make_use_case_plots.sh`](bin/make_use_case_plots.sh); the notebooks and the step-by-step guide are in [bin/README.md](bin/README.md). Tables of the earlier runs are kept in [`archive/use-cases/`](archive/use-cases).
+Each setup has its own folder (`<use case>/<setup>/`). Each use case has a README (in its `data/use-cases/` folder) with its Galaxy histories and the steps to reproduce it; the plots are made with [MAGs-visualization](https://github.com/usegalaxy-eu/MAGs-visualization) by [`bin/make_use_case_plots.sh`](bin/make_use_case_plots.sh), and the scripts and notebooks are described in [bin/README.md](bin/README.md). Tables of the earlier runs are kept in [`archive/use-cases/`](archive/use-cases).
 
 ---
 

@@ -110,5 +110,5 @@ jupyter nbconvert --to notebook --execute --inplace bin/explore-termite-head-mic
 ```
 
 `bin/explore-termite-head-microbiome-use-case.ipynb` summarises the MAGs: quality classes (MIMAG), taxonomy, abundance and
-annotation of the species-level clusters. The notebook analyses one setup at a time: set `setup` in its first code cell to `individual` (the default, whose run is saved in the notebook) or `grouped`. It reads the tables of step 2 and
+annotation of the species-level clusters. It runs the same analysis for both setups, one after the other, each under its own heading: first `individual`, then `grouped`. It reads the tables of step 2 and
 writes `reps.tsv` (one row per species-level cluster) to `results/use-cases/termite-head-microbiome/<setup>/`.

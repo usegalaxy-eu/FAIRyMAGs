@@ -103,9 +103,10 @@ jupyter nbconvert --to notebook --execute --inplace bin/explore-bee-gut-microbio
 ```
 
 `bin/explore-bee-gut-microbiome-use-case.ipynb` summarises the MAGs: quality classes (MIMAG), taxonomy, abundance and
-annotation of the species-level clusters. The notebook analyses one setup at a time: set `setup` in its first code cell to `single` (the default, whose run is saved in the notebook) or `multi`. It reads the tables of step 2 and
-writes `reps.tsv` (one row per species-level cluster) to `results/use-cases/bee-gut-microbiome/<setup>/`.
+annotation of the species-level clusters. It runs the same analysis for both setups, one after the other, each under its own heading: first
+`single`, then `multi`. It reads the tables of step 2 and writes `reps.tsv` (one row per species-level
+cluster) to `results/use-cases/bee-gut-microbiome/<setup>/`.
 
-It also draws PCA plots of the relative abundance (`*pca*.png`, `*biplot*.png`) and compares
-the MAGs with the expert evaluation in `expert_evaluation.xlsx`. That evaluation was made for
+It also draws PCA plots of the relative abundance (`*pca*.png`, `*biplot*.png`). Its last section,
+for both setups together, compares the MAGs with the expert evaluation in `expert_evaluation.xlsx`. That evaluation was made for
 the MAGs of the run before the 2026-11 rerun and is not matched to the current MAG names.

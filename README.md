@@ -10,7 +10,9 @@ This repository provides a step-by-step guide for generating high-quality metage
 
 The workflows can be executed on any major Galaxy server, including usegalaxy.eu, usegalaxy.org, usegalaxy.org.au, and usegalaxy.fr. Simply import the workflows from their IWC page and run them with your own data. The default parameters provide a good starting point and have been shown to recover high-quality MAGs across diverse metagenomic datasets, with performance comparable to leading approaches in the CAMI benchmark. Nevertheless, we recommend carefully reviewing the results of the quality control and host decontamination steps before proceeding to subsequent workflows to ensure that trimming and filtering parameters are appropriate for your dataset.
 
-The workflows support both paired-end short-read metagenomes and the optional inclusion of long-read shotgun sequencing data. At present, the short-read workflow is the most thoroughly validated. Long-read support is available through version 5 of the main workflow but has not yet been evaluated as extensively.
+The workflows take paired-end short-read metagenomes and can add Nanopore and/or PacBio long reads (used by metaSPAdes for hybrid assembly). The short-read path is the most thoroughly validated; long-read support is available in MAGs generation 1.0 but has not yet been evaluated as extensively.
+
+The suite is modular. After quality control and host removal, one **MAGs generation** workflow does the sample grouping, assembly, binning, bin refinement, dereplication and quality assessment; its embedded assembly and binning workflows are also available on their own. The dereplicated MAGs are then annotated by three independent workflows (taxonomy, genome annotation and functional annotation) that can run in parallel.
 
 This repository also includes the scripts and step-by-step instructions required to reproduce all analyses presented in the accompanying manuscript. This includes: the notebook to generate the plots for the [comparison of different MAGs workflows](bin/README.md) as well as the plots to [visualize the 4 investigated use cases](bin/README.md).
 
@@ -36,6 +38,8 @@ We developed a machine learning framework to predict memory requirements for Met
 ### Input
 
 * Paired short reads (e.g., [Zenodo dataset](https://zenodo.org/records/15089018))
+* Optional: long reads (Nanopore and/or PacBio) of the same samples, one dataset per sample, named like the short-read samples. MAGs generation passes them to metaSPAdes for hybrid assembly; MEGAHIT ignores them.
+  * Test data: the IWC MAGs test set ([Zenodo 19235149](https://zenodo.org/records/19235149)) has a small mock gut sample with both paired short reads (`test_minigut_R1/R2.fastq.gz`) and Nanopore reads (`minigut_reads.fastq.gz`).
 
 ---
 
@@ -49,34 +53,41 @@ We developed a machine learning framework to predict memory requirements for Met
 
 2. **Group your data**
 
-   * Create a [paired collection](https://training.galaxyproject.org/training-material/faqs/galaxy/collections_build_list_paired.html)
+   * Create a [paired collection](https://training.galaxyproject.org/training-material/faqs/galaxy/collections_build_list_paired.html) of the short reads
+   * Optional: create a [list collection](https://training.galaxyproject.org/training-material/faqs/galaxy/collections_build_list.html) of the long reads, one per platform (Nanopore, PacBio), with the same sample names as the short reads
 
 3. **Run quality control (QC) workflow**
 
-   * [QC workflow](https://iwc.galaxyproject.org/workflow/short-read-qc-trimming-main/)
+   * Short reads: [Short-read quality control and trimming](https://iwc.galaxyproject.org/workflow/short-read-qc-trimming-main/)
+   * Optional, Nanopore reads: [Nanopore Preprocessing](https://iwc.galaxyproject.org/workflow/nanopore-pre-processing-main/): Porechop and fastp trimming, NanoPlot/FastQC/MultiQC reports, and host removal (minimap2 against the chosen host genome plus Kraken2 with the Kalamari database). Use its `collection_of_preprocessed_samples` output. There is no IWC QC workflow for PacBio reads yet.
 
 4. **Optional: Remove host contamination**
 
-   * [Host contamination removal workflow](https://iwc.galaxyproject.org/workflow/host-contamination-removal-short-reads-main/)
+   * Short reads: [Host or contamination removal on short reads](https://iwc.galaxyproject.org/workflow/host-contamination-removal-short-reads-main/)
+   * Long reads: [Host or contamination removal on long reads](https://iwc.galaxyproject.org/workflow/host-contamination-removal-long-reads-main/) (minimap2 against any host or contaminant genome, unmapped reads kept). Nanopore Preprocessing already removes the host; use this workflow for PacBio reads or for a reference it does not offer.
 
-5. **Optional: Group reads for co/grouped assembly**
+5. **Run the MAGs generation workflow**
 
-   * [Read grouping tool](https://usegalaxy.eu/?tool_id=toolshed.g2.bx.psu.edu%2Frepos%2Fiuc%2Ffastq_groupmerge%2Ffastq_groupmerge%2F1.0.2%2Bgalaxy0&version=latest)
+   * [MAGs generation workflow](https://iwc.galaxyproject.org/workflow/mags-building-main/) (release 1.0), with the trimmed, host-free reads as input: the short reads, plus the long reads as `Trimmed nanopore reads` and/or `Trimmed PacBio reads` if you have them. Main choices:
+     * **Sample grouping**: assemble and bin every sample on its own (default), merge the samples of each group defined in a metadata table (grouped/co-assembly), or both.
+     * **Assembler**: MEGAHIT (default), metaSPAdes (also uses long reads) or your own assemblies.
+     * **Binning strategy**: single-coverage (each assembly binned with its own reads, default), multi-coverage (coverage from all samples) or both.
+     * **Binners and refinement**: COMEBin, SemiBin2, CONCOCT, MetaBAT2 and MaxBin2, each optional; bins refined with Binette (default), DAS Tool or both.
+   * Output: dereplicated MAGs (`Dereplicated Bins`) with CheckM2, CheckM, QUAST, CoverM abundance and a MultiQC report.
 
-6. **Run MAGs generation workflow**
+6. **Annotate the MAGs** (on `Dereplicated Bins`; the three workflows are independent and can run in parallel)
 
-   * [MAGs-building workflow](https://iwc.galaxyproject.org/workflow/mags-building-main/)
+   * [MAGs taxonomy annotation](https://iwc.galaxyproject.org/workflow/mags-taxonomy-annotation-main/): GTDB-Tk and kMetaShot, with NCBI names and taxIDs.
+   * [MAG genome annotation](https://iwc.galaxyproject.org/workflow/mag-genome-annotation-parallel-main/): Bakta, IntegronFinder, PlasmidFinder and ISEScan.
+   * [Functional annotation of sequences](https://iwc.galaxyproject.org/workflow/functional-annotation-of-sequences-main/): eggNOG-mapper and InterProScan, with KEGG pathway completeness and eggNOG abundance tables.
 
 ---
 
 ### Potential Downstream Tools or Workflows
 
-#### MAGs Annotation
+#### Further annotation
 
-* [MAGs Taxonomy Annotation](https://iwc.galaxyproject.org/workflow/mags-taxonomy-annotation-main/)
 * [AMR Gene Detection](https://iwc.galaxyproject.org/workflow/amr_gene_detection-main/)
-* [MAG Genome Annotation](https://iwc.galaxyproject.org/workflow/mag-genome-annotation-parallel-main/)
-* [Functional Annotation of Sequences](https://iwc.galaxyproject.org/workflow/functional-annotation-of-sequences-main/)
 
 #### Differential Abundance Analysis
 
@@ -87,22 +98,28 @@ We developed a machine learning framework to predict memory requirements for Met
 
 ## Workflow Summary
 
-| Workflow | Description | Link |
-|----------|-------------|------|
-| **QC & Preprocessing** | | |
-| Short-read QC & Trimming | Quality control, adapter trimming, and filtering for paired-end reads | [IWC](https://iwc.galaxyproject.org/workflow/short-read-qc-trimming-main/) |
-| Host Contamination Removal | Remove host sequences from metagenomic reads | [IWC](https://iwc.galaxyproject.org/workflow/host-contamination-removal-short-reads-main/) |
-| Read grouping tool | Group reads for co-assembly or grouped assembly | [Read grouping tool](https://usegalaxy.eu/?tool_id=toolshed.g2.bx.psu.edu%2Frepos%2Fiuc%2Ffastq_groupmerge%2Ffastq_groupmerge%2F1.0.2%2Bgalaxy0&version=latest) |
-| **Assembly & Binning** | | |
-| MAGs Building | Assembly, binning, and quality assessment of metagenome-assembled genomes | [IWC](https://iwc.galaxyproject.org/workflow/mags-building-main/) |
-| **Annotation** | | |
-| MAGs Taxonomy Annotation | GTDB-Tk taxonomy classification of MAGs | [IWC](https://iwc.galaxyproject.org/workflow/mags-taxonomy-annotation-main/) |
-| MAG Genome Annotation | BAKTA-based genome annotation | [IWC](https://iwc.galaxyproject.org/workflow/mag-genome-annotation-parallel-main/) |
-| Functional Annotation of Sequences | EggNOG-mapper functional annotation of protein sequences | [IWC](https://iwc.galaxyproject.org/workflow/functional-annotation-of-sequences-main/) |
-| AMR Gene Detection | Antimicrobial resistance gene identification | [IWC](https://iwc.galaxyproject.org/workflow/amr_gene_detection-main/) |
-| **Analysis** | | |
-| MaAsLin 2 | Multivariable associations with linear models | [UseGalaxy.eu](https://usegalaxy.eu/?tool_id=toolshed.g2.bx.psu.edu%2Frepos%2Fiuc%2Fmaaslin2%2Fmaaslin2%2F1.18.0%2Bgalaxy0&version=latest) |
-| MaAsLin 3 | Multivariable associations with linear models (v3) | [UseGalaxy.eu](https://usegalaxy.eu/?tool_id=toolshed.g2.bx.psu.edu%2Frepos%2Fiuc%2Fmaaslin3%2Fmaaslin3%2F0.99.16%2Bgalaxy0&version=latest) |
+| Workflow | Release | Description | Link |
+|----------|---------|-------------|------|
+| **QC & Preprocessing** | | | |
+| Short-read quality control and trimming | 0.7 | Quality control, adapter trimming and filtering of paired-end reads | [IWC](https://iwc.galaxyproject.org/workflow/short-read-qc-trimming-main/) |
+| Nanopore Preprocessing | 0.4 | Long-read QC and host removal: Porechop, fastp, NanoPlot/FastQC/MultiQC, minimap2 + Kraken2 host filtering | [IWC](https://iwc.galaxyproject.org/workflow/nanopore-pre-processing-main/) |
+| Host or contamination removal on short reads | 0.7 | Remove host reads from short-read metagenomes | [IWC](https://iwc.galaxyproject.org/workflow/host-contamination-removal-short-reads-main/) |
+| Host or contamination removal on long reads | 0.6 | Remove host reads from long-read metagenomes | [IWC](https://iwc.galaxyproject.org/workflow/host-contamination-removal-long-reads-main/) |
+| **MAGs generation** | | | |
+| MAGs generation | 1.0 | Sample grouping, assembly, binning (five binners), refinement (Binette/DAS Tool), dereplication, quality and abundance of MAGs | [IWC](https://iwc.galaxyproject.org/workflow/mags-building-main/) |
+| ↳ Metagenomic assembly | 1.2 | MEGAHIT or metaSPAdes assembly (embedded in MAGs generation, also standalone) | [IWC](https://iwc.galaxyproject.org/workflow/metagenomic-assembly-main/) |
+| ↳ Single-sample binning | 1.2 | Binning with the coverage of each sample's own reads (embedded, also standalone) | [IWC](https://iwc.galaxyproject.org/workflow/single-sample-binning-main/) |
+| ↳ Multi-sample binning | 1.2 | Binning with the coverage of all samples (embedded, also standalone) | [IWC](https://iwc.galaxyproject.org/workflow/multi-sample-binning-main/) |
+| **Annotation** | | | |
+| MAGs taxonomy annotation | 0.6 | GTDB-Tk and kMetaShot taxonomy, with NCBI names and taxIDs | [IWC](https://iwc.galaxyproject.org/workflow/mags-taxonomy-annotation-main/) |
+| MAG genome annotation parallel | 0.7 | Bakta, IntegronFinder, PlasmidFinder and ISEScan | [IWC](https://iwc.galaxyproject.org/workflow/mag-genome-annotation-parallel-main/) |
+| Functional annotation of sequences | 0.5 | eggNOG-mapper and InterProScan functional annotation | [IWC](https://iwc.galaxyproject.org/workflow/functional-annotation-of-sequences-main/) |
+| AMR gene detection | | Antimicrobial resistance gene identification | [IWC](https://iwc.galaxyproject.org/workflow/amr_gene_detection-main/) |
+| **Analysis** | | | |
+| MaAsLin 2 | | Multivariable associations with linear models | [UseGalaxy.eu](https://usegalaxy.eu/?tool_id=toolshed.g2.bx.psu.edu%2Frepos%2Fiuc%2Fmaaslin2%2Fmaaslin2%2F1.18.0%2Bgalaxy0&version=latest) |
+| MaAsLin 3 | | Multivariable associations with linear models (v3) | [UseGalaxy.eu](https://usegalaxy.eu/?tool_id=toolshed.g2.bx.psu.edu%2Frepos%2Fiuc%2Fmaaslin3%2Fmaaslin3%2F0.99.16%2Bgalaxy0&version=latest) |
+
+Releases as on [IWC](https://github.com/galaxyproject/iwc) `main` of 2026-11-21. The read grouping that earlier versions needed as a separate tool is now part of MAGs generation.
 
 ---
 
@@ -140,7 +157,16 @@ Install in a conda environment:
 
 ### Use cases
 
-* Follow the step-by-step guide in the [bin/README.md](bin/README.md)
+Four real-world datasets were analysed with the workflows above (QC, host removal, MAGs generation 1.0, then the three annotation workflows), in one or two configurations each:
+
+| Use case | Configurations | Tables | Plots |
+|---|---|---|---|
+| Macroalgal epiphytic microbiome | single-coverage binning | [`data/use-cases/macroalgal-epiphytic-microbiome/`](data/use-cases/macroalgal-epiphytic-microbiome) | [`results/use-cases/macroalgal-epiphytic-microbiome/`](results/use-cases/macroalgal-epiphytic-microbiome) |
+| Bee gut microbiome | single- vs multi-coverage binning | [`data/use-cases/bee-gut-microbiome/`](data/use-cases/bee-gut-microbiome) | [`results/use-cases/bee-gut-microbiome/`](results/use-cases/bee-gut-microbiome) |
+| Termite head microbiome | grouped vs individual samples | [`data/use-cases/termite-head-microbiome/`](data/use-cases/termite-head-microbiome) | [`results/use-cases/termite-head-microbiome/`](results/use-cases/termite-head-microbiome) |
+| Aeromicrobiome | MEGAHIT vs metaSPAdes assembly | [`data/use-cases/aeromicrobiome/`](data/use-cases/aeromicrobiome) | [`results/use-cases/aeromicrobiome/`](results/use-cases/aeromicrobiome) |
+
+Each configuration has its own folder (`<use case>/<configuration>/`). The plots are made with [MAGs-visualization](https://github.com/usegalaxy-eu/MAGs-visualization) by [`bin/make_use_case_plots.sh`](bin/make_use_case_plots.sh); the notebooks and the step-by-step guide are in [bin/README.md](bin/README.md). Tables of the earlier runs are kept in [`archive/use-cases/`](archive/use-cases).
 
 ---
 

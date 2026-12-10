@@ -1,0 +1,7 @@
+binner	core_hours	HQ_genomes	MQplus_genomes	HQ_only_this_binner	MQplus_only_this_binner
+COMEBin	3374.7	98	320	4	2
+CONCOCT	84.6	115	319	2	8
+MaxBin2	37.3	101	234	1	2
+MetaBAT2	23.6	113	294	4	0
+MetaCoAG	3.4	72	256	5	3
+SemiBin	768.8	105	248	1	1

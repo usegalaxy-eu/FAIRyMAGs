@@ -18,13 +18,14 @@
 # partial/ subfolder.
 #
 # Environment:
-#   MAGS_VIS   mags-visualization executable (default: the mags-vis-dev conda env)
+#   MAGS_VIS   mags-visualization executable (default: the one on PATH, from the
+#              fairymags conda env of requirements.txt)
 #   OUT_ROOT   where the plots go (default: results/use-cases; set it for test renders)
 #   DATA_ROOT  where the tables are (default: data/use-cases; e.g. an archived run)
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-MAGS_VIS=${MAGS_VIS:-$HOME/miniforge3/envs/mags-vis-dev/bin/mags-visualization}
+MAGS_VIS=${MAGS_VIS:-$(command -v mags-visualization || true)}
 OUT_ROOT=${OUT_ROOT:-$REPO/results/use-cases}
 DATA_ROOT=${DATA_ROOT:-$REPO/data/use-cases}
 PYTHON=${PYTHON:-python3}
@@ -94,7 +95,7 @@ metadata_args() {  # $1 use case, $2 data dir, $3 tmp dir
   esac
 }
 
-[ -x "$MAGS_VIS" ] || { echo "mags-visualization not found at $MAGS_VIS (set MAGS_VIS)" >&2; exit 1; }
+[ -n "$MAGS_VIS" ] && [ -x "$MAGS_VIS" ] || { echo "mags-visualization not found (activate the fairymags conda env or set MAGS_VIS)" >&2; exit 1; }
 echo "mags-visualization $("$MAGS_VIS" --version 2>&1 | tail -1) ($MAGS_VIS)"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

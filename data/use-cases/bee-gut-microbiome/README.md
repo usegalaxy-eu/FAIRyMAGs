@@ -33,8 +33,12 @@ Failed stages were otherwise resubmitted unchanged into a new history (job cache
 
 `workflow.yaml` holds everything needed: the input history (found by its tag), the IWC
 workflows (by name and version), the parameters of every step, the samples and bins removed
-above, and the outputs that are saved as tables. The scripts need `bioblend` and `pyyaml`
-and use the usegalaxy.eu API key in `.env` at the repository root (`GALAXY_API=<key>`).
+above, and the outputs that are saved as tables. Run the commands below from the repository
+root in its conda environment (see Requirements in the [main README](../../../README.md)):
+
+```bash
+conda activate fairymags
+```
 
 ### 1. Run the workflows
 
@@ -84,10 +88,8 @@ tables from before the 2026-11 rerun are in `archive/use-cases/2026-11-22-before
 
 ### 3. Make the plots
 
-Install mags-visualization (https://github.com/usegalaxy-eu/MAGs-visualization), then
-
 ```bash
-MAGS_VIS=$(which mags-visualization) bin/make_use_case_plots.sh bee-gut-microbiome/single bee-gut-microbiome/multi
+bin/make_use_case_plots.sh bee-gut-microbiome/single bee-gut-microbiome/multi
 python3 bin/plot_single_vs_multi_coverage.py   # single- vs multi-coverage, bee gut defaults
 ```
 

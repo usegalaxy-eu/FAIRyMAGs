@@ -19,8 +19,8 @@ Usage:
   --overwrite    download tables that already exist again
   --allow-error  write collections with failed elements, without those elements
 
-Put GALAXY_API=<key> into .env at the repository root (GALAXY_API_KEY in the
-environment also works).
+The Galaxy API key is read from the line GALAXY_API=<key> in .env at the
+repository root.
 """
 
 import argparse
@@ -39,17 +39,15 @@ DATA_ROOT = os.path.join(REPO_ROOT, "data")
 
 
 def api_key():
-    key = os.environ.get("GALAXY_API_KEY") or os.environ.get("GALAXY_API")
-    if key:
-        return key
+    """The Galaxy API key from the line GALAXY_API=<key> in .env at the repository root."""
     env_path = os.path.join(REPO_ROOT, ".env")
     if os.path.exists(env_path):
-        with open(env_path) as fh:
-            for line in fh:
+        with open(env_path) as handle:
+            for line in handle:
                 name, separator, value = line.strip().partition("=")
-                if separator and name in {"GALAXY_API_KEY", "GALAXY_API"}:
+                if separator and name == "GALAXY_API":
                     return value.strip().strip("'\"")
-    sys.exit("set GALAXY_API_KEY (or GALAXY_API) or add it to .env")
+    sys.exit(f"add the line GALAXY_API=<your API key> to {env_path}")
 
 
 def get_datasets(gi, hid, max_retries=5, backoff=5.0):

@@ -8,7 +8,7 @@
 
 This repository provides a step-by-step guide for generating high-quality metagenome-assembled genomes (MAGs) using Galaxy.
 
-The workflows can be executed on any major Galaxy server, including usegalaxy.eu, usegalaxy.org, usegalaxy.org.au, and usegalaxy.fr. Simply import the workflows from their IWC page and run them with your own data. The default parameters provide a good starting point and have been shown to recover high-quality MAGs across diverse metagenomic datasets, with performance comparable to leading approaches in the CAMI benchmark. Nevertheless, we recommend carefully reviewing the results of the quality control and host decontamination steps before proceeding to subsequent workflows to ensure that trimming and filtering parameters are appropriate for your dataset.
+The workflows currently run on [usegalaxy.eu](https://usegalaxy.eu), which has all their tools and databases. Simply import the workflows from their IWC page and run them with your own data. The default parameters provide a good starting point and have been shown to recover high-quality MAGs across diverse metagenomic datasets, with performance comparable to leading approaches in the CAMI benchmark. Nevertheless, we recommend carefully reviewing the results of the quality control and host decontamination steps before proceeding to subsequent workflows to ensure that trimming and filtering parameters are appropriate for your dataset.
 
 The workflows take paired-end short-read metagenomes and can add Nanopore and/or PacBio long reads (used by metaSPAdes for hybrid assembly). The short-read path is the most thoroughly validated; long-read support is available in MAGs generation 1.0 but has not yet been evaluated as extensively.
 

@@ -1,6 +1,6 @@
 # Macroalgal epiphytic microbiome use case
 
-Histories (IWC campaign `FAIRyMAGs-iwc-20261021`, published):
+Histories (IWC run `FAIRyMAGs-iwc-20261021`, published):
 * Input: https://usegalaxy.eu/u/paulzierep/h/macroalgal-epiphytic-microbiome-prjna915238
 * Quality control of raw data: https://usegalaxy.eu/u/paulzierep/h/fairymags-iwc-20261021-macroalgal-epiphytic-macroalgal-epiphytic-quality-control-short-read-quality-control-and-trimming-v0-6
 * Host and contaminant read removal: https://usegalaxy.eu/u/paulzierep/h/fairymags-iwc-20261021-macroalgal-epiphytic-macroalgal-epiphytic-contamination-removal-host-or-contamination-removal-on-short-reads-v0-6

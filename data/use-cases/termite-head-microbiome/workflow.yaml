@@ -1,99 +1,276 @@
-schema_version: 2
+# Termite head microbiome: every step that produced the published results.
+#
+# Start: import the input history into your Galaxy account (link below; it is
+# found by its tag, each input in it by a tag equal to the input's name). Then
+#
+#   python3 bin/run_workflows.py data/use-cases/termite-head-microbiome/workflow.yaml --dry-run
+#   python3 bin/run_workflows.py data/use-cases/termite-head-microbiome/workflow.yaml
+#
+# runs every step in order, each into a new history tagged execution.history_tag,
+# use-case-<use case> and the step name. Workflows are IWC releases,
+# found by name and version (sha256: the file that ran). Parameters are the ones
+# given at invocation; everything else is the workflow default. `tables`: the
+# outputs saved as data/use-cases/<use case>/<setup>/<file> by bin/download_datasets.py,
+# found by their Galaxy tag in the history of each step that runs that workflow.
+schema_version: 4
+use_case: termite-head-microbiome
+title: Termite head microbiome
 galaxy_url: https://usegalaxy.eu
-use_case: termite-head
-history_tags: [FAIRyMAGs, publication, termite-use-case]
-exclude_history_tags: [fail, rerun]
 execution:
-  new_history_only: true
-  on_failure: continue
+  history_tag: fairymags-reproduction
   use_cached_job: true
-  poll_interval_seconds: 30
-sources:
-  raw_reads:
-    history: {name: Termite Head Microbiome, tags: [FAIRyMAGs, publication, termite-use-case, Input]}
-    content: {name: input_reads, type: collection}
-  cryptotermes_reference:
-    history: {name: Termite_head_microbiome extra files, tags: [FAIRyMAGs, publication, termite-use-case, Input]}
-    content: {name: GCA_977948025.2_Csec_1.0_genomic.fna, type: dataset}
-  cdom_reference:
-    history: {name: Termite_head_microbiome extra files, tags: [FAIRyMAGs, publication, termite-use-case, Input]}
-    content: {name: Cdom_clean.fasta, type: dataset}
-  grouped_reads:
-    history: {name: Sample Grouping, tags: [FAIRyMAGs, publication, termite-use-case]}
-    content: {name: "Fastq groupmerge on dataset 116 and collection 114: Merged samples (pairs)", type: collection, tags: [Reads]}
+  poll_interval_seconds: 60
+input_history:
+  tag: fairymags-input-termite-head-microbiome
+  link: https://usegalaxy.eu/u/paulzierep/h/termite-head-microbiome-input
+  inputs:
+    raw_reads:
+      type: collection
+      description: Paired-end metagenomic reads of the termite heads (28 samples)
+    reference_cryptotermes:
+      type: dataset
+      description: Cryptotermes secundus host reference genome
+    reference_cdom:
+      type: dataset
+      description: Cryptotermes domesticus (Cdom) host reference genome
+    sample_grouping:
+      type: dataset
+      description: Sample-to-group table for co-assembly (column 'group')
+workflows:
+  qc:
+    name: Short-read quality control and trimming
+    version: '0.6'
+    sha256: 0e6438a479bdef7101a1e9bc35be03ac36c6d28f7f09d101efcd6b4d569e09fc
+  host:
+    name: Host or Contamination Removal on Short-Reads
+    version: '0.6'
+    sha256: 9798c4c18b95d859b6378a12573c5f8931a59ced2593731e1279f213e0ca4fbd
+  mags:
+    name: Metagenome-Assembled Genomes (MAGs) generation
+    version: '1.0'
+    sha256: eab9118683138d22b38433fc9d17e67844d779312700d20fe20f5ab9ba892e10
+  taxonomy:
+    name: MAGs taxonomy annotation
+    version: '0.6'
+    sha256: a5ee1855e7c1e815c9883637ef3d9c0e8eeb4c9d967c13c86d6f107c8879bd23
+  genome:
+    name: MAG Genome Annotation Parallel
+    version: '0.7'
+    sha256: 952f6876f5f4e209b84f3eb47d3c6a42f02677b27e4d1ef31fef070908dde605
+  functional:
+    name: Functional annotation of sequences
+    version: '0.5'
+    sha256: 8def88870e94afed2f946172f6790d96fc4e37a98c5823a96f6f60c714643161
+tables:
+  mags:
+  - file: quast.tsv
+    tag: bin-assembly-quality
+  - file: checkm2.tsv
+    tag: Reads
+    name: checkm2 on collection
+    pick: last
+  - file: checkm.tsv
+    tag: Reads
+    name: CheckM lineage_wf on collection
+  - file: coverm.tsv
+    tag: bin-coverM-sample-coverage
+  - file: drep.tsv
+    tag: dRep-Cluster-Assignment
+  taxonomy:
+  - file: gtdb.tsv
+    tag: gtdb-tk-summary
+    concat: true
+  - file: kmetashot.tsv
+    tag: kmetashot-summary
+    name: Taxonomic Classification
+  genome:
+  - file: bakta.tsv
+    tag: bakta_cut_annotation_summary
+  - file: intregon.tsv
+    tag: intregon_finder_merged_output
+  - file: isescan.tsv
+    tag: isescan_merged_output
+  - file: plasmidfinder.tsv
+    tag: plasmidfinder_merged_summary
+  functional:
+  - file: kegg_pathway_completeness.tsv
+    tag: kegg-contig-table
 steps:
-  - name: quality_control
-    workflow: {name: Short-read quality control and trimming, link: "https://usegalaxy.eu/workflows/run?id=e80aa9c8f974e1c8", tags: [publication]}
-    output_history: {name: Short-read quality control and trimming}
-    inputs: {Raw reads: "source:raw_reads"}
-    parameters:
-      Adapter to remove on forward reads: null
-      Adapter to remove on reverse reads: null
-      Qualified quality score: "15"
-      Minimal read length: "15"
-  - name: remove_cryptotermes
-    workflow: {name: Host or Contamination Removal on Short-Reads, link: "https://usegalaxy.eu/workflows/run?id=70734f51140046aa", tags: [publication]}
-    output_history: {name: Host or Contamination Removal on Short-Reads (Cryptotermes secundus isolate)}
-    inputs:
-      Short-reads: {step: quality_control, content: {name: Trimmed reads, type: collection, tags: [Reads]}}
-      Reference genome file: source:cryptotermes_reference
-    parameters:
-      Choose Reference Genome: Use a reference genome from the history
-      Host/Contaminant Reference Genome: apiMel3
-  - name: remove_cdom
-    workflow: {name: Host or Contamination Removal on Short-Reads, link: "https://usegalaxy.eu/workflows/run?id=70734f51140046aa", tags: [publication]}
-    output_history: {name: Host or Contamination Removal on Short-Reads (Cdom)}
-    inputs:
-      Short-reads: {step: remove_cryptotermes, content: {name: Reads without host or contaminant reads, type: collection, tags: [Reads]}}
-      Reference genome file: source:cdom_reference
-    parameters:
-      Choose Reference Genome: Use a reference genome from the history
-      Host/Contaminant Reference Genome: apiMel3
-  - name: mags
-    workflow: {name: Metagenome-Assembled Genomes (MAGs) generation, link: "https://usegalaxy.eu/workflows/run?id=d1e5b1146ad6fd1a", tags: [publication]}
-    output_history: {name: Metagenome-Assembled Genomes (MAGs) generation}
-    inputs:
-      Trimmed paired reads from grouped samples: source:grouped_reads
-      Trimmed reads: {step: remove_cdom, content: {name: Reads without host or contaminant reads, type: collection, tags: [Reads]}}
-    parameters:
-      Choose Assembler: MEGAHIT
-      Minimum length of contigs to output: "500"
-      Environment for the built-in model (SemiBin): global
-      Run COMEBin: true
-      Minimum MAG completeness percentage: "0"
-      Contamination weight (Binette): "2"
-      Read length (CONCOCT): "150"
-      CheckM2 Database: 1.0.2
-      Minimum MAG length: "50000"
-      Maximum MAG contamination percentage: "100"
-      ANI threshold for dereplication: "0.95"
-  - name: taxonomy
-    workflow: {name: MAGs taxonomy annotation, link: "https://usegalaxy.eu/workflows/run?id=5cfde61f7465cc81", tags: [publication]}
-    output_history: {name: MAGs taxonomy annotation}
-    inputs:
-      Sequence collection: {step: mags, content: {name: dereplicated_genomes, type: collection, tags: [Dereplicated-Bins]}}
-    parameters:
-      GTDB-Tk Database: full_database_release_226_downloaded_2026-02-25
-      MAGs taxonomic classification with kMetaShot (optional): true
-      kMetaShot Database: 2025-05-22
-      ass2ref for kMS: "0.0"
-  - name: genome_annotation
-    workflow: {name: MAG Genome Annotation Parallel, link: "https://usegalaxy.eu/workflows/run?id=4d2db479f36df9cc", tags: [publication]}
-    output_history: {name: MAG Genome Annotation Parallel}
-    inputs:
-      Bacterial Genomes: {step: mags, content: {name: dereplicated_genomes, type: collection, tags: [Dereplicated-Bins]}}
-    parameters:
-      Plasmid detection database: plasmidfinder_81c11f4_2023_12_04
-      Bacterial genome annotation database: V5.1_2024-01-19
-      AMRFinderPlus database: amrfinderplus_V3.12_2024-05-02.2
-      Run Bakta: true
-  - name: functional_annotation
-    workflow: {name: Functional annotation of sequences, link: "https://usegalaxy.eu/workflows/run?id=efd1cb45f0c4ff98", tags: [publication]}
-    output_history: {name: Functional annotation of sequences}
-    inputs:
-      Sequence collection: {step: mags, content: {name: dereplicated_genomes, type: collection, tags: [Dereplicated-Bins]}}
-    parameters:
-      Run eggNOG + completeness calculation: true
-      eggNOG mode select: metagenome
-      Run InterProScan: true
-      InterProScan mode select: DNA/RNA
+- name: quality_control
+  setup: shared
+  workflow: qc
+  inputs:
+    Raw reads:
+      input: raw_reads
+  parameters:
+    Adapter to remove on forward reads: null
+    Adapter to remove on reverse reads: null
+    Qualified quality score: 15
+    Minimal read length: 15
+- name: host_removal_cryptotermes
+  setup: shared
+  workflow: host
+  inputs:
+    Short-reads:
+      step: quality_control
+      output: fastp trimmed reads
+    Reference genome file:
+      input: reference_cryptotermes
+  parameters:
+    Choose Reference Genome: Use a reference genome from the history
+    Host/Contaminant Reference Genome: apiMel3
+- name: host_removal_cdom
+  setup: shared
+  workflow: host
+  inputs:
+    Short-reads:
+      step: host_removal_cryptotermes
+      output: Contamination Filtered Reads from Reference Input
+    Reference genome file:
+      input: reference_cdom
+  parameters:
+    Choose Reference Genome: Use a reference genome from the history
+    Host/Contaminant Reference Genome: apiMel3
+- name: mags_grouped
+  setup: grouped
+  workflow: mags
+  inputs:
+    Trimmed reads:
+      step: host_removal_cdom
+      output: Contamination Filtered Reads from Reference Input
+    Metadata:
+      input: sample_grouping
+  parameters:
+    Choose Assembler: MEGAHIT
+    Minimum length of contigs to output: 500
+    Environment for the built-in model (SemiBin): global
+    Run COMEBin?: false
+    Minimum MAG completeness percentage: 0
+    Contamination weight (Binette): 2
+    CheckM2 Database: 1.0.2
+    Minimum MAG length: 50000
+    Maximum MAG contamination percentage: 100
+    ANI threshold for dereplication: 0.95
+    Use grouping?: Use grouping
+    Binning strategy: Single-coverage binning (own/merged reads)
+    Bin refinement tool: Binette
+    Run SemiBin?: true
+    Run CONCOCT?: true
+    Run MetaBAT2?: true
+    Run MaxBin2?: true
+    Sample grouping column: group
+  note: 'COMEBin is off: a COMEBin job ran ~43 h and was killed without an exit code.'
+- name: taxonomy_grouped
+  setup: grouped
+  workflow: taxonomy
+  inputs:
+    Sequence collection:
+      step: mags_grouped
+      output: Dereplicated Bins
+  parameters:
+    GTDB-Tk Database: full_database_release_226_downloaded_2026-02-25
+    MAGs taxonomic classification with kMetaShot (optional): true
+    kMetaShot Database: '2025-05-22'
+    ass2ref for kMS: 0.0
+- name: genome_annotation_grouped
+  setup: grouped
+  workflow: genome
+  inputs:
+    Bacterial Genomes:
+      step: mags_grouped
+      output: Dereplicated Bins
+      exclude:
+      - 4_binette_bin149.fasta
+  parameters:
+    Plasmid detection database: plasmidfinder_81c11f4_2023_12_04
+    Bacterial genome annotation database: V5.1_2024-01-19
+    AMRFinderPlus database: amrfinderplus_V3.12_2024-05-02.2
+    Run Bakta: true
+    Run ToolDistillator: false
+  note: 'Bin 4_binette_bin149 (52 kb, 42 contigs, likely host) removed: Bakta''s PILER-CR step segfaults
+    on it (379 of 380 bins kept).'
+- name: functional_annotation_grouped
+  setup: grouped
+  workflow: functional
+  inputs:
+    Sequence collection:
+      step: mags_grouped
+      output: Dereplicated Bins
+  parameters:
+    Run eggNOG + completeness calculation: true
+    eggNOG mode select: metagenome
+    Run InterProScan: true
+    InterProScan mode select: DNA/RNA
+    Generate eggNOG annotation abundance tables: true
+  note: Some InterProScan jobs failed (NullPointerException in InterProScan's fork check inside the busybox
+    container) and were not rerun; the affected bins lack InterProScan annotation.
+- name: mags_individual
+  setup: individual
+  workflow: mags
+  inputs:
+    Trimmed reads:
+      step: host_removal_cdom
+      output: Contamination Filtered Reads from Reference Input
+  parameters:
+    Choose Assembler: MEGAHIT
+    Minimum length of contigs to output: 500
+    Environment for the built-in model (SemiBin): global
+    Run COMEBin?: true
+    Minimum MAG completeness percentage: 0
+    Contamination weight (Binette): 2
+    CheckM2 Database: 1.0.2
+    Minimum MAG length: 50000
+    Maximum MAG contamination percentage: 100
+    ANI threshold for dereplication: 0.95
+    Use grouping?: Use original samples
+    Binning strategy: Single-coverage binning (own/merged reads)
+    Bin refinement tool: Binette
+    Run SemiBin?: true
+    Run CONCOCT?: true
+    Run MetaBAT2?: true
+    Run MaxBin2?: true
+- name: taxonomy_individual
+  setup: individual
+  workflow: taxonomy
+  inputs:
+    Sequence collection:
+      step: mags_individual
+      output: Dereplicated Bins
+  parameters:
+    GTDB-Tk Database: full_database_release_226_downloaded_2026-02-25
+    MAGs taxonomic classification with kMetaShot (optional): true
+    kMetaShot Database: '2025-05-22'
+    ass2ref for kMS: 0.0
+- name: genome_annotation_individual
+  setup: individual
+  workflow: genome
+  inputs:
+    Bacterial Genomes:
+      step: mags_individual
+      output: Dereplicated Bins
+      exclude:
+      - DE85NGSUKBD140738Dm_binette_bin1.fasta
+  parameters:
+    Plasmid detection database: plasmidfinder_81c11f4_2023_12_04
+    Bacterial genome annotation database: V5.1_2024-01-19
+    AMRFinderPlus database: amrfinderplus_V3.12_2024-05-02.2
+    Run Bakta: true
+    Run ToolDistillator: false
+  note: 'Bin DE85NGSUKBD140738Dm_binette_bin1 (31,390 contigs, 41.6 Mb) removed from the dereplicated
+    bins before genome annotation: it crashed the Bakta circular plot and IntegronFinder refuses more
+    than 10,000 sequences.'
+- name: functional_annotation_individual
+  setup: individual
+  workflow: functional
+  inputs:
+    Sequence collection:
+      step: mags_individual
+      output: Dereplicated Bins
+  parameters:
+    Run eggNOG + completeness calculation: true
+    eggNOG mode select: metagenome
+    Run InterProScan: true
+    InterProScan mode select: DNA/RNA
+    Generate eggNOG annotation abundance tables: true
+  note: Some InterProScan jobs failed (NullPointerException in InterProScan's fork check inside the busybox
+    container) and were not rerun; the affected bins lack InterProScan annotation.

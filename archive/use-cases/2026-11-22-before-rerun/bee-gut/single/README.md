@@ -15,5 +15,5 @@ links and parameters). `metadata.tsv` (the curated sample table),
 `ena_submission_samplesheet.csv`) are inputs rather than pipeline outputs, so they are
 kept here too.
 
-The pre-campaign publication tables are archived in
+The publication tables from before the rerun are archived in
 `archive/use-cases/last-sucessfull-run-use-cases/bee-gut/`.

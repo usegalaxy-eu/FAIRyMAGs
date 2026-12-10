@@ -1,147 +1,175 @@
-schema_version: 2
+# Macroalgal epiphytic microbiome: every step that produced the published results.
+#
+# Start: import the input history into your Galaxy account (link below; it is
+# found by its tag, each input in it by a tag equal to the input's name). Then
+#
+#   python3 bin/run_workflows.py data/use-cases/macroalgal-epiphytic-microbiome/workflow.yaml --dry-run
+#   python3 bin/run_workflows.py data/use-cases/macroalgal-epiphytic-microbiome/workflow.yaml
+#
+# runs every step in order, each into a new history tagged execution.history_tag,
+# use-case-<use case> and the step name. Workflows are IWC releases,
+# found by name and version (sha256: the file that ran). Parameters are the ones
+# given at invocation; everything else is the workflow default. `tables`: the
+# outputs saved as data/use-cases/<use case>/<setup>/<file> by bin/download_datasets.py,
+# found by their Galaxy tag in the history of each step that runs that workflow.
+schema_version: 4
+use_case: macroalgal-epiphytic-microbiome
+title: Macroalgal epiphytic microbiome
 galaxy_url: https://usegalaxy.eu
-use_case: macroalgal-epiphytic
-history_tags: [FAIRyMAGs, FAIRyMAGs-iwc-20261021, agentic, use-case-macroalgal-epiphytic]
-exclude_history_tags: [fail, rerun]
 execution:
-  new_history_only: true
-  on_failure: continue
+  history_tag: fairymags-reproduction
   use_cached_job: true
-  poll_interval_seconds: 30
-sources:
-  raw_reads:
-    history:
-      name: "Macroalgal Epiphytic Microbiome: PRJNA915238"
-      tags: [FAIRyMAGs, publication, macroalgal-use-case, Input]
-    content:
-      name: Pair-end data (fasterq-dump) (re-organized)
+  poll_interval_seconds: 60
+input_history:
+  tag: fairymags-input-macroalgal-epiphytic-microbiome
+  link: https://usegalaxy.eu/u/paulzierep/h/macroalgal-epiphytic-microbiome-input
+  inputs:
+    raw_reads:
       type: collection
-      tags: [PE]
+      description: Paired-end metagenomic reads of PRJNA915238 (3 samples)
+workflows:
+  qc:
+    name: Short-read quality control and trimming
+    version: '0.6'
+    sha256: 0e6438a479bdef7101a1e9bc35be03ac36c6d28f7f09d101efcd6b4d569e09fc
+  host:
+    name: Host or Contamination Removal on Short-Reads
+    version: '0.6'
+    sha256: 9798c4c18b95d859b6378a12573c5f8931a59ced2593731e1279f213e0ca4fbd
+  mags:
+    name: Metagenome-Assembled Genomes (MAGs) generation
+    version: '1.0'
+    sha256: eab9118683138d22b38433fc9d17e67844d779312700d20fe20f5ab9ba892e10
+  taxonomy:
+    name: MAGs taxonomy annotation
+    version: '0.6'
+    sha256: a5ee1855e7c1e815c9883637ef3d9c0e8eeb4c9d967c13c86d6f107c8879bd23
+  genome:
+    name: MAG Genome Annotation Parallel
+    version: '0.7'
+    sha256: 952f6876f5f4e209b84f3eb47d3c6a42f02677b27e4d1ef31fef070908dde605
+  functional:
+    name: Functional annotation of sequences
+    version: '0.5'
+    sha256: 8def88870e94afed2f946172f6790d96fc4e37a98c5823a96f6f60c714643161
+tables:
+  mags:
+  - file: quast.tsv
+    tag: bin-assembly-quality
+  - file: checkm2.tsv
+    tag: Reads
+    name: checkm2 on collection
+    pick: last
+  - file: checkm.tsv
+    tag: Reads
+    name: CheckM lineage_wf on collection
+  - file: coverm.tsv
+    tag: bin-coverM-sample-coverage
+  - file: drep.tsv
+    tag: dRep-Cluster-Assignment
+  taxonomy:
+  - file: gtdb.tsv
+    tag: gtdb-tk-summary
+    concat: true
+  - file: kmetashot.tsv
+    tag: kmetashot-summary
+    name: Taxonomic Classification
+  genome:
+  - file: bakta.tsv
+    tag: bakta_cut_annotation_summary
+  - file: intregon.tsv
+    tag: intregon_finder_merged_output
+  - file: isescan.tsv
+    tag: isescan_merged_output
+  - file: plasmidfinder.tsv
+    tag: plasmidfinder_merged_summary
+  functional:
+  - file: kegg_pathway_completeness.tsv
+    tag: kegg-contig-table
 steps:
-  - name: quality_control
-    workflow:
-      name: Short-read quality control and trimming
-      link: https://usegalaxy.eu/workflows/run?id=e45a11f71bd61cce
-      tags: [workflow-qc, workflow-version-0.6, workflow-commit-29126830551c]
-    tags: [workflow-name-short-read-quality-control-and-trimming, stage-macroalgal-epiphytic.quality_control]
-    output_history:
-      name: "FAIRyMAGs-iwc-20261021 | macroalgal-epiphytic | macroalgal-epiphytic.quality_control | Short-read quality control and trimming v0.6"
-    inputs:
-      Raw reads: source:raw_reads
-    parameters:
-      Adapter to remove on forward reads: null
-      Adapter to remove on reverse reads: null
-      Qualified quality score: "15"
-      Minimal read length: "15"
-  - name: contamination_removal
-    workflow:
-      name: Host or Contamination Removal on Short-Reads
-      link: https://usegalaxy.eu/workflows/run?id=0e645651a43dba6e
-      tags: [workflow-host, workflow-version-0.6, workflow-commit-29126830551c]
-    tags: [workflow-name-host-or-contamination-removal-on-short-reads, stage-macroalgal-epiphytic.contamination_removal]
-    output_history:
-      name: "FAIRyMAGs-iwc-20261021 | macroalgal-epiphytic | macroalgal-epiphytic.contamination_removal | Host or Contamination Removal on Short-Reads v0.6"
-    inputs:
-      Short-reads:
-        step: quality_control
-        content:
-          name: Trimmed reads
-          type: collection
-          tags: [PE, Reads]
-    parameters:
-      Choose Reference Genome: Use a built-in genome index
-      Host/Contaminant Reference Genome: hg38full
-  - name: mags
-    workflow:
-      name: Metagenome-Assembled Genomes (MAGs) generation
-      link: https://usegalaxy.eu/workflows/run?id=024ffe287b269223
-      tags: [workflow-parent, workflow-version-1.0, workflow-commit-af71db6df4d2]
-    tags: [workflow-name-metagenome-assembled-genomes-mags-generation, stage-macroalgal-epiphytic.mags_single]
-    output_history:
-      name: "FAIRyMAGs-iwc-20261021 | macroalgal-epiphytic | macroalgal-epiphytic.mags_single | Metagenome-Assembled Genomes (MAGs) generation v1.0"
-    inputs:
-      Trimmed reads:
-        step: contamination_removal
-        content:
-          name: Reads without host or contaminant reads
-          type: collection
-          tags: [PE, Reads]
-    parameters:
-      Choose Assembler: MEGAHIT
-      Minimum length of contigs to output: "200"
-      Environment for the built-in model (SemiBin): global
-      Run COMEBin: true
-      Minimum MAG completeness percentage: "0"
-      Contamination weight (Binette): "2"
-      CheckM2 Database: 1.0.2
-      Minimum MAG length: "50000"
-      Maximum MAG contamination percentage: "100"
-      ANI threshold for dereplication: "0.95"
-      Use grouping?: Use original samples
-      Binning strategy: Single-coverage binning (own/merged reads)
-      Bin refinement tool: Binette
-      Run SemiBin?: true
-      Run CONCOCT?: true
-      Run MetaBAT2?: true
-      Run MaxBin2?: true
-  - name: taxonomy
-    workflow:
-      name: MAGs taxonomy annotation
-      link: https://usegalaxy.eu/workflows/run?id=517360d0ea913d2b
-      tags: [workflow-taxonomy, workflow-version-0.6, workflow-commit-29126830551c]
-    tags: [workflow-name-mags-taxonomy-annotation, stage-macroalgal-epiphytic.taxonomy_single]
-    output_history:
-      name: "FAIRyMAGs-iwc-20261021 | macroalgal-epiphytic | macroalgal-epiphytic.taxonomy_single | MAGs taxonomy annotation v0.6"
-    inputs:
-      Sequence collection:
-        step: mags
-        content:
-          name: dereplicated_genomes
-          type: collection
-          tags: [Dereplicated-Bins]
-    parameters:
-      GTDB-Tk Database: full_database_release_226_downloaded_2026-02-25
-      MAGs taxonomic classification with kMetaShot (optional): true
-      kMetaShot Database: 2025-05-22
-      ass2ref for kMS: "0.0"
-  - name: genome_annotation
-    workflow:
-      name: MAG Genome Annotation Parallel
-      link: https://usegalaxy.eu/workflows/run?id=aa0d904669abf38f
-      tags: [workflow-genome, workflow-version-0.6, workflow-commit-29126830551c]
-    tags: [workflow-name-mag-genome-annotation-parallel, stage-macroalgal-epiphytic.genome_annotation_single]
-    output_history:
-      name: "FAIRyMAGs-iwc-20261021 | macroalgal-epiphytic | macroalgal-epiphytic.genome_annotation_single | MAG Genome Annotation Parallel v0.6"
-    inputs:
-      Bacterial Genomes:
-        step: mags
-        content:
-          name: dereplicated_genomes
-          type: collection
-          tags: [Dereplicated-Bins]
-    parameters:
-      Plasmid detection database: plasmidfinder_81c11f4_2023_12_04
-      Bacterial genome annotation database: V5.1_2024-01-19
-      AMRFinderPlus database: amrfinderplus_V3.12_2024-05-02.2
-      Run Bakta: true
-  - name: functional_annotation
-    workflow:
-      name: Functional annotation of sequences
-      link: https://usegalaxy.eu/workflows/run?id=cb396cbf199cdd46
-      tags: [workflow-functional, workflow-version-0.5, workflow-commit-29126830551c]
-    tags: [workflow-name-functional-annotation-of-sequences, stage-macroalgal-epiphytic.functional_annotation_single]
-    output_history:
-      name: "FAIRyMAGs-iwc-20261021 | macroalgal-epiphytic | macroalgal-epiphytic.functional_annotation_single | Functional annotation of sequences v0.5"
-    inputs:
-      Sequence collection:
-        step: mags
-        content:
-          name: dereplicated_genomes
-          type: collection
-          tags: [Dereplicated-Bins]
-    parameters:
-      Run eggNOG + completeness calculation: true
-      eggNOG mode select: metagenome
-      Run InterProScan: true
-      InterProScan mode select: DNA/RNA
-      Generate eggNOG annotation abundance tables: true
+- name: quality_control
+  setup: shared
+  workflow: qc
+  inputs:
+    Raw reads:
+      input: raw_reads
+  parameters:
+    Adapter to remove on forward reads: null
+    Adapter to remove on reverse reads: null
+    Qualified quality score: 15
+    Minimal read length: 15
+- name: host_removal
+  setup: shared
+  workflow: host
+  inputs:
+    Short-reads:
+      step: quality_control
+      output: fastp trimmed reads
+  parameters:
+    Choose Reference Genome: Use a built-in genome index
+    Host/Contaminant Reference Genome: hg38full
+- name: mags_single
+  setup: single
+  workflow: mags
+  inputs:
+    Trimmed reads:
+      step: host_removal
+      output: Contamination Filtered Reads from Local Index
+  parameters:
+    Choose Assembler: MEGAHIT
+    Minimum length of contigs to output: 200
+    Environment for the built-in model (SemiBin): global
+    Run COMEBin?: true
+    Minimum MAG completeness percentage: 0
+    Contamination weight (Binette): 2
+    CheckM2 Database: 1.0.2
+    Minimum MAG length: 50000
+    Maximum MAG contamination percentage: 100
+    ANI threshold for dereplication: 0.95
+    Use grouping?: Use original samples
+    Binning strategy: Single-coverage binning (own/merged reads)
+    Bin refinement tool: Binette
+    Run SemiBin?: true
+    Run CONCOCT?: true
+    Run MetaBAT2?: true
+    Run MaxBin2?: true
+- name: taxonomy_single
+  setup: single
+  workflow: taxonomy
+  inputs:
+    Sequence collection:
+      step: mags_single
+      output: Dereplicated Bins
+  parameters:
+    GTDB-Tk Database: full_database_release_226_downloaded_2026-02-25
+    MAGs taxonomic classification with kMetaShot (optional): true
+    kMetaShot Database: '2025-05-22'
+    ass2ref for kMS: 0.0
+- name: genome_annotation_single
+  setup: single
+  workflow: genome
+  inputs:
+    Bacterial Genomes:
+      step: mags_single
+      output: Dereplicated Bins
+  parameters:
+    Plasmid detection database: plasmidfinder_81c11f4_2023_12_04
+    Bacterial genome annotation database: V5.1_2024-01-19
+    AMRFinderPlus database: amrfinderplus_V3.12_2024-05-02.2
+    Run Bakta: true
+    Run ToolDistillator: false
+- name: functional_annotation_single
+  setup: single
+  workflow: functional
+  inputs:
+    Sequence collection:
+      step: mags_single
+      output: Dereplicated Bins
+  parameters:
+    Run eggNOG + completeness calculation: true
+    eggNOG mode select: metagenome
+    Run InterProScan: true
+    InterProScan mode select: DNA/RNA
+    Generate eggNOG annotation abundance tables: true
+  note: Some InterProScan jobs failed (NullPointerException in InterProScan's fork check inside the busybox
+    container) and were not rerun; the affected bins lack InterProScan annotation.

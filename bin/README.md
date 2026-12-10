@@ -1,79 +1,48 @@
-# Scripts and Notebooks
+# Scripts and notebooks
 
-This folder contains the scripts and analysis notebooks used for benchmarking and use cases. 
+The scripts and notebooks that reproduce the use cases and the benchmark of the manuscript.
+Run them from the repository root, in the `fairymags` conda env (see
+[Requirements](../README.md) in the main README).
 
-## Usage
+## Reproduce the use cases
 
-1. Install conda
+Each use case has a README with its Galaxy histories and every step to reproduce it: run the
+workflows on Galaxy, download the tables, draw the plots and run its notebook.
 
-   See the Conda installation guide: https://docs.conda.io/projects/conda/en/latest/user-guide/install/index.html
+- [Macroalgal epiphytic microbiome](../data/use-cases/macroalgal-epiphytic-microbiome/README.md)
+- [Bee gut microbiome](../data/use-cases/bee-gut-microbiome/README.md)
+- [Termite head microbiome](../data/use-cases/termite-head-microbiome/README.md)
+- [Aeromicrobiome](../data/use-cases/aeromicrobiome/README.md)
 
-2. Install dependencies
+Once all four are done, compare them:
 
-   ```bash
-   conda create -n fairymags_env -c conda-forge -c bioconda --file requirements.txt -y
-   conda activate fairymags_env
-   ```
+```bash
+jupyter nbconvert --to notebook --execute --inplace bin/compare_use-cases.ipynb
+```
 
-3. Run notebooks from the repository root
+## Reproduce the benchmark
 
-   ```bash
-   jupyter notebook bin/use-case-analysis.ipynb
-   ```
+The benchmark compares the MAGs of several workflows on the CAMI II plant-associated short
+reads. Its tables in `data/benchmark/` come from the dRep benchmark on usegalaxy.eu:
+`cdb_clusters_95.tsv` and `cdb_clusters_90.tsv` are the dRep clusters at 95% and 90% ANI, and
+`checkm2.tsv` is the CheckM2 report of all genomes. `cami_reference_depth.tsv` is computed from
+the CAMI simulation setup with `cami_reference_depth.py` (see below). Then:
 
-   or
+```bash
+jupyter nbconvert --to notebook --execute --inplace bin/pipeline-benchmark.ipynb
+```
 
-   ```bash
-   jupyter notebook bin/pipeline-benchmark.ipynb
-   ```
+The figures go to `results/benchmark/`.
 
-4. Optional: execute notebooks non-interactively
-
-   ```bash
-   jupyter nbconvert --to notebook --execute --inplace bin/use-case-analysis.ipynb
-   ```
-
-## Notes
-
-- Most scripts and notebooks expect the repository root as the working directory.
-- Input tables are organized under `../data/` in `benchmark` or `use-cases` (with one subfolder per use case) folders.
-- Summaries and plots are typically stored under `../results/` in `benchmark` or `use-cases` folders.
-- Keep one notebook per analysis: re-execute it in place (`--inplace`) instead of saving an `*-executed` copy.
-
-
-## Benchmarking
-
-### `pipeline-benchmark.ipynb`
-Compares MAG recovery pipelines (for example metaspades individual vs. spades individual).
-
-- compares completeness and contamination distributions across pipelines
-- shows UpSet plots for MAG overlap between pipelines
-- creates heatmaps and grouped bar plots of pipeline performance
-
-| | |
-|---|---|
-| Input | `../data/benchmark/cdb_clusters_95.tsv`, `../data/benchmark/checkm2.tsv` |
-| Output | `../results/benchmark/heatmap_mags_benchmark.png`, `../results/benchmark/heatmap_mags_benchmark.svg` |
-| Output | `../results/benchmark/upset_mags_benchmark.png`, `../results/benchmark/upset_mags_benchmark.svg` |
-| Output | `../results/benchmark/mags_grouped_bar_with_values.png`, `../results/benchmark/mags_grouped_bar_with_values.svg` |
-| Output | `../results/benchmark/benchmark_figure.png`, `../results/benchmark/benchmark_figure.svg` (manuscript figure: heatmap + UpSet at 17 cm width) |
-
-## Use cases
-
-| Use Case | Description | BioProject |
-|----------|-------------|------------|
-| bee-use-case | Bee gut microbiome | PRJNA977416 |
-| cloud-use-case | Aeromicrobiome sampled from clouds and clear atmosphere | PRJEB54740 |
-| marine-use-case | Macroalgal microbiome | PRJNA915238 |
-| termite-use-case | Termite head microbiome (unpublished) | - |
+## Script reference
 
 ### `run_workflows.py`
 
-Runs every step of a use case on Galaxy from `data/use-cases/<use case>/workflow.yaml`,
-each step into a new history (see the use-case READMEs). It tags each history with
-`execution.history_tag` of `workflow.yaml`, `use-case-<use case>` and the step name. It and
-`download_datasets.py` take `--dry-run` and read the Galaxy API key from the line `GALAXY_API=<key>` in
-the `.env` file at the repository root.
+Runs every step of a use case on Galaxy from `data/use-cases/<use case>/workflow.yaml`, each
+step into a new history. It tags each history with `execution.history_tag` of
+`workflow.yaml`, `use-case-<use case>` and the step name. It and `download_datasets.py` take
+`--dry-run` and read the Galaxy API key from the line `GALAXY_API=<key>` in the `.env` file
+at the repository root.
 
 ### `download_datasets.py`
 
@@ -104,45 +73,30 @@ with `--allow-error` a collection with failed elements is written without them.
 
 ### `make_use_case_plots.sh`
 
-Draws the use-case plots with mags-visualization from the downloaded tables into
-`../results/use-cases/{use-case}/{setup}/`.
+Draws the use-case plots with [mags-visualization](https://github.com/usegalaxy-eu/MAGs-visualization)
+from the downloaded tables into `results/use-cases/<use case>/<setup>/`.
 
-### `compare_use-cases.ipynb`
-Main MAG quality assessment and summary generation notebook.
+### `plot_single_vs_multi_coverage.py`
 
-- Part 1: Visualizes MAG quality distributions (completeness and contamination) across all use cases using stacked bar plots
-- Part 2: Builds summary tables with:
-  - total MAGs per use case
-  - species-level clusters (dRep secondary clusters, >95% ANI)
-  - CheckM2 quality metrics
-  - GTDB taxonomy summaries (top 30 taxa, all phyla)
-  - representative cluster tables with full annotations
+Compares two setups of one use case (default: bee gut, single- vs multi-coverage binning):
+high- and medium-quality MAGs, their completeness and contamination, and the GTDB genera and
+species each setup recovers. Writes `<out>.png` and `<out>.svg`; see `--help` for the options.
 
-| | |
-|---|---|
-| Input | `../data/use-cases/{use-case}/{setup}/`: `checkm2.tsv`, `drep.tsv`, `gtdb.tsv`, for every setup of every use case |
-| Output | `../results/use-cases/summary.tsv`, `../results/use-cases/taxa_phyla.tsv` |
-| Output | `../results/use-cases/combined_bar_plot.png`, `../results/use-cases/combined_bar_plot.svg` |
+### `explore-<use case>-use-case.ipynb`
 
-### `explore-<use-case>-use-case.ipynb`
-
-Explores the <use-case> MAG use case with expert curation and dataset summaries. One notebook per use case.
+One notebook per use case. It runs the same analysis for every setup of the use case, one
+after the other, each under its own heading: quality classes (MIMAG), taxonomy, relative
+abundance and annotation of the species-level clusters. The bee gut notebook also draws PCA
+plots and compares the MAGs with the expert evaluation of the original study.
 
 | | |
 |---|---|
-| Input | `../data/use-cases/bee-microbiome/expert_evaluation.xlsx`, `../data/bee-use-case/metadata.tsv`, `../data/bee-use-case/coverm.tsv`, `../results/bee-use-case/reps_bee.tsv` |
-| Output | summary tables, abundance barplots, PCA, quality comparisons |
+| Input | `data/use-cases/<use case>/<setup>/` (tables), `data/use-cases/<use case>/metadata.tsv`; bee gut also `expert_evaluation.xlsx` |
+| Output | `results/use-cases/<use case>/<setup>/reps.tsv`; bee gut also the PCA figures |
 
-Analyses:
-- basic dataset overview
-- taxonomic summaries by phylum
-- relative abundance summaries
-- origin-based summaries for MAGs listed vs. not listed in the paper
-- completeness/contamination comparisons between concordant and non-concordant MAGs
+#### Columns of `reps.tsv`
 
-#### Representative table columns
-
-The notebooks also generate representative cluster table contains roughly 350 columns and combines information from several annotation sources.
+`reps.tsv` has one row per species-level cluster (its representative MAG) and roughly 350 columns from several annotation sources.
 
 | Category | Typical columns |
 |----------|-----------------|
@@ -153,18 +107,47 @@ The notebooks also generate representative cluster table contains roughly 350 co
 | CoverM | mean coverage across samples |
 | KEGG | one column per pathway completion value, prefixed with `kegg_` |
 
-### Shared helper modules
+### `compare_use-cases.ipynb`
 
-`helpers.py` contains reusable notebook functions to avoid duplicating logic.
+Compares all use cases and setups: MAG quality distributions (completeness and contamination)
+as stacked bar plots, and summary tables (MAGs, species-level clusters at 95% ANI, CheckM2
+quality, GTDB phyla and the 30 most frequent taxa).
 
-Provides:
-- data loading utilities (`load_dfs`)
-- quality summary utilities (`compute_print_stats`, `explore_species_level_clusters_all`)
+| | |
+|---|---|
+| Input | `data/use-cases/<use case>/<setup>/`: `checkm2.tsv`, `drep.tsv`, `gtdb.tsv`, for every setup of every use case |
+| Output | `results/use-cases/summary.tsv`, `results/use-cases/taxa_phyla.tsv`, `results/use-cases/combined_bar_plot.{png,svg}` |
+
+### `pipeline-benchmark.ipynb`
+
+Compares MAG recovery across workflows on CAMI II plant: completeness and contamination,
+species-level overlap (heatmap and UpSet plot), and how many true genomes any workflow found
+by their sequencing depth.
+
+| | |
+|---|---|
+| Input | `data/benchmark/`: `cdb_clusters_95.tsv`, `checkm2.tsv`, `cami_reference_depth.tsv` |
+| Output | `results/benchmark/benchmark_figure.{png,svg}` (manuscript figure), `benchmark_figure_hq90.*`, `benchmark_figure_c75_cont5.*`, `heatmap_mags_benchmark.*`, `upset_mags_benchmark.*`, `mags_grouped_bar_with_values.*` |
+
+### `cami_reference_depth.py`
+
+Expected sequencing depth of every CAMI II plant reference genome per sample, from the CAMI
+simulation setup (`rhimgCAMI2_setup.tar.gz` on
+[frl.publisso.de](https://frl.publisso.de/data/frl:6425521/plant_associated/short_read/)):
+
+```bash
+python3 bin/cami_reference_depth.py <simulation_short_read dir> \
+    data/benchmark/checkm2.tsv data/benchmark/cami_reference_depth.tsv
+```
+
+### `helpers.py`
+
+Functions shared by the notebooks:
+- data loading (`load_dfs`, `resolve_uc_path`)
+- quality summaries (`compute_print_stats`, `explore_species_level_clusters_all`)
 - taxonomy summaries (`compute_taxo_classification_summary`, `get_all_taxo_levels`)
 - relative abundance summaries (`get_relative_abund_taxo_levels`)
 - functional summaries (`get_bakta_annot_df`, `get_kegg_path_df`)
-
-`bee_microbiome_helpers.py` contains bee-specific helper functions for repeated summary logic.
 
 #### Import pattern used in notebooks
 
@@ -177,5 +160,3 @@ sys.path.insert(0, str(Path.cwd().resolve()))
 
 from helpers import ...
 ```
-
-

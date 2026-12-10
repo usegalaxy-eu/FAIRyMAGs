@@ -1,120 +1,186 @@
-"""Offline checks for the use-case publication runner."""
+"""Offline checks for bin/run_workflows.py and the use-case workflow.yaml files."""
 
+import glob
+import hashlib
+import io
+import json
+import os
+import re
 import unittest
+import urllib.error
+from unittest.mock import Mock
 
-from run_workflows import leaf_datasets, resolve_content
+from run_workflows import (
+    element_identifiers,
+    fetch_workflow,
+    find_inputs,
+    invocation_outputs,
+    load_manifest,
+    resolve_ref,
+    validate_manifest,
+)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def dataset(name, extension="fastqsanger.gz", state="ok", deleted=False, hid=1):
+def manifest(steps):
     return {
-        "id": f"hda{hid}", "name": name, "type": "file", "state": state,
-        "deleted": deleted, "file_ext": extension, "file_size": 1024, "hid": hid,
+        "schema_version": 4, "use_case": "t", "title": "T", "galaxy_url": "https://example.org",
+        "execution": {"history_tag": "my-run"},
+        "input_history": {"tag": "fairymags-input-t", "inputs": {"reads": {"type": "collection"}}},
+        "workflows": {"w": {"name": "W", "version": "1.0"}},
+        "steps": steps,
     }
 
 
-def placeholder(name="Bowtie2 on dataset 11", hid=30):
-    return dataset(name, extension="expression.json", state="ok", deleted=False, hid=hid)
+def step(name, inputs):
+    return {"name": name, "workflow": "w", "inputs": inputs, "parameters": {}}
 
 
-def collection(cid, name, elements, hid=1, deleted=False):
-    return {
-        "id": cid, "name": name, "type": "collection", "collection_type": "list:paired",
-        "state": "ok", "deleted": deleted, "hid": hid, "element_count": len(elements),
-        "elements": elements,
-    }
+QC = step("qc", {"Raw reads": {"input": "reads"}})
+MAGS = step("mags", {"Reads": {"step": "qc", "output": "trimmed"}})
 
 
-def paired_collection_element(identifier, forward, reverse):
-    return {
-        "element_type": "dataset_collection",
-        "object": {
-            "collection_type": "paired",
-            "elements": [
-                {"element_type": "hda", "object": forward},
-                {"element_type": "hda", "object": reverse},
-            ],
-        },
-        "element_identifier": identifier,
-    }
+class ManifestTests(unittest.TestCase):
+    def test_valid(self):
+        validate_manifest(manifest([QC, MAGS]))
+
+    def test_later_step_reference_rejected(self):
+        with self.assertRaisesRegex(ValueError, "not an earlier step"):
+            validate_manifest(manifest([MAGS, QC]))
+
+    def test_unknown_input_rejected(self):
+        with self.assertRaisesRegex(ValueError, "unknown input"):
+            validate_manifest(manifest([step("qc", {"Raw reads": {"input": "nope"}})]))
+
+    def test_exclude_operation_needs_output(self):
+        op = {"name": "x", "operation": "exclude_elements", "input": {"input": "reads"}, "exclude": ["a"]}
+        with self.assertRaisesRegex(ValueError, "needs 'exclude' and 'output'"):
+            validate_manifest(manifest([op]))
+
+    def test_workflow_needs_name_and_version(self):
+        doc = manifest([QC])
+        del doc["workflows"]["w"]["version"]
+        with self.assertRaisesRegex(ValueError, "'name' and 'version'"):
+            validate_manifest(doc)
+
+    def test_tables_need_known_workflow_file_and_tag(self):
+        doc = manifest([QC])
+        doc["tables"] = {"other": [{"file": "a.tsv", "tag": "t"}]}
+        with self.assertRaisesRegex(ValueError, "unknown workflow"):
+            validate_manifest(doc)
+        doc["tables"] = {"w": [{"file": "a.tsv"}]}
+        with self.assertRaisesRegex(ValueError, "'file' and 'tag'"):
+            validate_manifest(doc)
+
+    def test_use_case_manifests_are_valid_and_free_of_galaxy_ids(self):
+        paths = glob.glob(os.path.join(ROOT, "data/use-cases/*/workflow.yaml"))
+        self.assertEqual(len(paths), 4)
+        for path in paths:
+            load_manifest(path)
+            with open(path) as handle:
+                self.assertIsNone(re.search(r"\b[0-9a-f]{16}\b", handle.read()), path)
 
 
-class FakeDatasets:
-    def __init__(self, items):
-        self.items = items
-
-    def get_datasets(self, history_id=None, limit=500, offset=0):
-        return self.items[offset:offset + limit]
-
-
-class FakeCollections:
-    def __init__(self, by_id):
-        self.by_id = by_id
-
-    def show_dataset_collection(self, collection_id, instance_type="history"):
-        return self.by_id[collection_id]
+IWC = [{"workflows": [{
+    "definition": {"name": "W", "release": "1.0"},
+    "trsID": "#workflow/github.com/iwc-workflows/w/main",
+    "repoPath": "./workflows/w", "primaryDescriptorPath": "/w.ga",
+}]}]
 
 
-class FakeGalaxy:
-    def __init__(self, items, collections=None):
-        self.datasets = FakeDatasets(items)
-        self.dataset_collections = FakeCollections(collections or {})
+def ga(release):
+    return json.dumps({"name": "W", "release": release, "steps": {}}).encode()
 
 
-class ResolveContentTests(unittest.TestCase):
-    def test_leaf_datasets_flattens_nested_collections(self):
-        nested = {
-            "collection_type": "list:paired",
-            "elements": [
-                paired_collection_element("s1", dataset("f1"), dataset("r1")),
-                paired_collection_element("s2", dataset("f2"), dataset("r2")),
-            ],
-        }
-        self.assertEqual(len(list(leaf_datasets(nested))), 4)
+def not_found(url):
+    raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO())
 
-    def test_skipped_branch_copy_is_ignored(self):
-        # The host workflow publishes two collections with the same name: the
-        # branch that did not run holds only 4-byte expression.json placeholders.
-        skipped = collection("c_skipped", "Reads without host or contaminant reads", [
-            paired_collection_element("s1", placeholder(), placeholder()),
-        ])
-        real = collection("c_real", "Reads without host or contaminant reads", [
-            paired_collection_element("s1", dataset("Bowtie2"), dataset("Bowtie2")),
-        ])
-        gi = FakeGalaxy([skipped, real], {"c_skipped": skipped, "c_real": real})
-        resolved = resolve_content(gi, "history", {"name": "Reads without host or contaminant reads"})
-        self.assertEqual(resolved, {"id": "c_real", "src": "hdca"})
 
-    def test_only_placeholder_copies_stay_ambiguous(self):
-        first = collection("c1", "output", [paired_collection_element("s1", placeholder(), placeholder())])
-        second = collection("c2", "output", [paired_collection_element("s1", placeholder(), placeholder())])
-        gi = FakeGalaxy([first, second], {"c1": first, "c2": second})
-        with self.assertRaisesRegex(RuntimeError, "ambiguous"):
-            resolve_content(gi, "history", {"name": "output"})
+class FetchTests(unittest.TestCase):
+    def test_dockstore_release(self):
+        raw = ga("0.9")
+        get = Mock(return_value=json.dumps({"content": raw.decode()}).encode())
+        workflow, origin = fetch_workflow({"name": "W", "version": "0.9"}, IWC, get)
+        self.assertEqual(workflow["release"], "0.9")
+        self.assertIn("v0.9/GALAXY/descriptor", get.call_args.args[0])
+        self.assertIn("Dockstore", origin)
 
-    def test_lone_placeholder_dataset_is_rejected(self):
-        gi = FakeGalaxy([placeholder()])
-        with self.assertRaisesRegex(RuntimeError, "skipped-branch placeholder"):
-            resolve_content(gi, "history", {"name": "Bowtie2 on dataset 11"})
+    def test_current_release_from_iwc_main_when_not_on_dockstore(self):
+        def get(url):
+            if "dockstore" in url:
+                not_found(url)
+            self.assertTrue(url.endswith("/main/workflows/w/w.ga"))
+            return ga("1.0")
+        workflow, origin = fetch_workflow({"name": "W", "version": "1.0"}, IWC, get)
+        self.assertIn("IWC main", origin)
 
-    def test_real_collection_is_accepted(self):
-        real = collection("c_real", "Trimmed reads", [
-            paired_collection_element("s1", dataset("fastp"), dataset("fastp")),
-        ])
-        gi = FakeGalaxy([real], {"c_real": real})
-        resolved = resolve_content(gi, "history", {"name": "Trimmed reads", "type": "collection"})
-        self.assertEqual(resolved, {"id": "c_real", "src": "hdca"})
+    def test_unknown_old_version_rejected(self):
+        with self.assertRaisesRegex(RuntimeError, "not on Dockstore"):
+            fetch_workflow({"name": "W", "version": "0.1"}, IWC, not_found)
 
-    def test_tags_still_filter_copies(self):
-        wanted = collection("c_wanted", "output", [
-            paired_collection_element("s1", dataset("Bowtie2"), dataset("Bowtie2")),
-        ])
-        wanted["tags"] = ["name:PE"]
-        other = collection("c_other", "output", [
-            paired_collection_element("s1", dataset("Bowtie2"), dataset("Bowtie2")),
-        ])
-        gi = FakeGalaxy([wanted, other], {"c_wanted": wanted, "c_other": other})
-        resolved = resolve_content(gi, "history", {"name": "output", "tags": ["PE"]})
-        self.assertEqual(resolved, {"id": "c_wanted", "src": "hdca"})
+    def test_checksum_checked(self):
+        raw = ga("0.9")
+        get = Mock(return_value=json.dumps({"content": raw.decode()}).encode())
+        fetch_workflow({"name": "W", "version": "0.9", "sha256": hashlib.sha256(raw).hexdigest()}, IWC, get)
+        with self.assertRaisesRegex(RuntimeError, "does not match"):
+            fetch_workflow({"name": "W", "version": "0.9", "sha256": "0" * 64}, IWC, get)
+
+    def test_unknown_name_rejected(self):
+        with self.assertRaisesRegex(RuntimeError, "0 workflows named"):
+            fetch_workflow({"name": "X", "version": "1.0"}, IWC, Mock())
+
+
+class InputTests(unittest.TestCase):
+    def gi(self, contents):
+        gi = Mock()
+        gi.histories.show_history.return_value = contents
+        return gi
+
+    def test_found_by_name_tag(self):
+        gi = self.gi([{"id": "c1", "tags": ["raw_reads"], "history_content_type": "dataset_collection"},
+                      {"id": "d1", "tags": ["grouping"], "history_content_type": "dataset"}])
+        found = find_inputs(gi, "h", {"raw_reads": {"type": "collection"}, "grouping": {"type": "dataset"}})
+        self.assertEqual(found, {"raw_reads": {"id": "c1", "src": "hdca"}, "grouping": {"id": "d1", "src": "hda"}})
+
+    def test_missing_duplicate_or_wrong_type_rejected(self):
+        with self.assertRaisesRegex(RuntimeError, "0 items tagged"):
+            find_inputs(self.gi([]), "h", {"raw_reads": {"type": "collection"}})
+        two = [{"id": i, "tags": ["raw_reads"], "history_content_type": "dataset_collection"} for i in "ab"]
+        with self.assertRaisesRegex(RuntimeError, "2 items tagged"):
+            find_inputs(self.gi(two), "h", {"raw_reads": {"type": "collection"}})
+        with self.assertRaisesRegex(RuntimeError, "expected a collection"):
+            find_inputs(self.gi([{"id": "d", "tags": ["raw_reads"], "history_content_type": "dataset"}]),
+                        "h", {"raw_reads": {"type": "collection"}})
+
+
+class ResolutionTests(unittest.TestCase):
+    def test_input_and_step_refs(self):
+        inputs = {"reads": {"id": "in1", "src": "hdca"}}
+        self.assertEqual(resolve_ref({"input": "reads"}, inputs, {}), {"id": "in1", "src": "hdca"})
+        outputs = {"qc": {"trimmed": {"id": "t1", "src": "hdca"}}}
+        self.assertEqual(resolve_ref({"step": "qc", "output": "trimmed"}, inputs, outputs)["id"], "t1")
+        with self.assertRaisesRegex(RuntimeError, "no output"):
+            resolve_ref({"step": "qc", "output": "other"}, inputs, outputs)
+
+    def test_invocation_outputs(self):
+        inv = {"outputs": {"report": {"id": "d1"}}, "output_collections": {"bins": {"id": "c1"}}}
+        self.assertEqual(invocation_outputs(inv), {"report": {"id": "d1", "src": "hda"},
+                                                   "bins": {"id": "c1", "src": "hdca"}})
+
+    def test_element_identifiers_exclude_and_nesting(self):
+        collection = {"elements": [
+            {"element_identifier": "s1", "element_type": "dataset_collection",
+             "object": {"collection_type": "paired", "elements": [
+                 {"element_identifier": "forward", "element_type": "hda", "object": {"id": "f1"}},
+                 {"element_identifier": "reverse", "element_type": "hda", "object": {"id": "r1"}}]}},
+            {"element_identifier": "s2", "element_type": "dataset_collection",
+             "object": {"collection_type": "paired", "elements": []}},
+        ]}
+        ids = element_identifiers(collection, {"s2"})
+        self.assertEqual(len(ids), 1)
+        self.assertEqual(ids[0]["src"], "new_collection")
+        self.assertEqual([e["id"] for e in ids[0]["element_identifiers"]], ["f1", "r1"])
 
 
 if __name__ == "__main__":

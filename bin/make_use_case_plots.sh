@@ -2,44 +2,36 @@
 # Use-case plots with mags-visualization (https://github.com/usegalaxy-eu/MAGs-visualization).
 #
 # For every use case and setup this draws the page-width overview figure and
-# the single plots from the campaign tables in data/use-cases/<use case>/<setup>/
+# the single plots from the tables in data/use-cases/<use case>/<setup>/
 # into results/use-cases/<use case>/<setup>/. Each command is the matching
 # example of the MAGs-visualization gallery (docs/plots.md), with the use-case
 # tables and metadata; the gallery shows what every plot looks like.
 #
-# A setup is only plotted when the rerun campaign has exported the tables of all
-# four of its stages (MAGs, taxonomy, genome and functional annotation), so the
-# plots never mix the new MAGs with taxonomy or annotation of an older run.
+# A setup is only plotted when all the tables the plots need are in its folder.
 #
 #   bin/make_use_case_plots.sh --check              # what is ready, draw nothing
 #   bin/make_use_case_plots.sh                      # every ready setup
 #   bin/make_use_case_plots.sh bee-gut-microbiome/multi
-#   bin/make_use_case_plots.sh --force aeromicrobiome/megahit   # skip the campaign check
-#   bin/make_use_case_plots.sh --partial            # draw what the exported tables allow
+#   bin/make_use_case_plots.sh --partial            # draw what the available tables allow
 #
-# --partial skips the four-stage check and draws every plot whose input tables
-# are already in the setup folder (only campaign exports live there; the old
-# tables are in archive/use-cases/). Plots of a setup go into a partial/ folder
-# and are replaced by the full set once all stages are exported.
+# --partial draws every plot whose input tables are in the setup folder, into a
+# partial/ subfolder.
 #
 # Environment:
 #   MAGS_VIS   mags-visualization executable (default: the mags-vis-dev conda env)
-#   CAMPAIGN   campaign folder with table-exports/ (default: data/campaigns/20261122)
 #   OUT_ROOT   where the plots go (default: results/use-cases; set it for test renders)
-#   DATA_ROOT  where the tables are (default: data/use-cases; e.g. an archived run, with --force)
+#   DATA_ROOT  where the tables are (default: data/use-cases; e.g. an archived run)
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 MAGS_VIS=${MAGS_VIS:-$HOME/miniforge3/envs/mags-vis-dev/bin/mags-visualization}
-CAMPAIGN=${CAMPAIGN:-$REPO/data/campaigns/20261122}
 OUT_ROOT=${OUT_ROOT:-$REPO/results/use-cases}
 DATA_ROOT=${DATA_ROOT:-$REPO/data/use-cases}
 PYTHON=${PYTHON:-python3}
 FORMATS=(png svg)
-STAGES=(mags taxonomy genome_annotation functional_annotation)
 TABLES=(gtdb.tsv coverm.tsv checkm2.tsv drep.tsv kegg_pathway_completeness.tsv quast.tsv bakta.tsv)
 
-# use case/setup, in campaign order
+# use case/setup
 RUNS=(
   macroalgal-epiphytic-microbiome/single
   bee-gut-microbiome/single
@@ -51,14 +43,12 @@ RUNS=(
 )
 
 check=false
-force=false
 partial=false
 selected=()
 for arg in "$@"; do
   case $arg in
     --check) check=true ;;
-    --force) force=true ;;
-    --partial) partial=true; force=true ;;
+    --partial) partial=true ;;
     -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "Unknown option $arg" >&2; exit 2 ;;
     *) selected+=("${arg%/}") ;;
@@ -82,7 +72,7 @@ metadata_args() {  # $1 use case, $2 data dir, $3 tmp dir
           if (!("Condition" in col) || !("Replicate" in col)) { print "bee metadata: no Condition/Replicate column" > "/dev/stderr"; exit 1 }
           print $0, "Label"; next }
         { rep = $col["Replicate"]; sub(/.*[^0-9]/, "", rep); print $0, $col["Condition"] rep }' \
-        "$REPO/data/use-cases/bee-gut-microbiome/single/metadata.tsv" > "$meta"
+        "$REPO/data/use-cases/bee-gut-microbiome/metadata.tsv" > "$meta"
       META=(--metadata "$meta" --meta_cols "Infection by Nosema ceranae" "Chronic exposure to neonicotinoid" "Treatment with probiotic")
       OVERVIEW_EXTRA=(--meta_labels "N. ceranae" Neonicotinoid Probiotic
                       --sample_label_col Label --sample_group_col Condition --group_order C P T TP N NP NT) ;;
@@ -104,23 +94,6 @@ metadata_args() {  # $1 use case, $2 data dir, $3 tmp dir
   esac
 }
 
-# 0 when all four stages of the setup are exported (table-exports/<stage>.json).
-campaign_ready() {  # $1 use case, $2 setup
-  "$PYTHON" - "$CAMPAIGN/table-exports" "$1" "$2" "${STAGES[@]}" <<'EOF'
-import json, sys
-from pathlib import Path
-folder, case, setup, stages = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4:]
-missing = []
-for stage in stages:
-    path = folder / f"{case}.{stage}_{setup}.json"
-    if not path.exists() or not json.loads(path.read_text()).get("collection_complete"):
-        missing.append(stage)
-if missing:
-    print("not exported yet: " + ", ".join(missing))
-    sys.exit(1)
-EOF
-}
-
 [ -x "$MAGS_VIS" ] || { echo "mags-visualization not found at $MAGS_VIS (set MAGS_VIS)" >&2; exit 1; }
 echo "mags-visualization $("$MAGS_VIS" --version 2>&1 | tail -1) ($MAGS_VIS)"
 tmp=$(mktemp -d)
@@ -137,9 +110,6 @@ for run in "${selected[@]}"; do
   for t in "${TABLES[@]}"; do [ -s "$d/$t" ] || missing+=("$t"); done
   if [ ${#missing[@]} -gt 0 ] && ! $partial; then
     skipped+=("$run: missing ${missing[*]}"); continue
-  fi
-  if ! $force && ! reason=$(campaign_ready "$case" "$setup"); then
-    skipped+=("$run: $reason"); continue
   fi
   if $check; then plotted+=("$run (ready)"); continue; fi
 

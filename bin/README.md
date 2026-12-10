@@ -80,19 +80,26 @@ Looks up the Galaxy history identifiers associated with the datasets used in eac
 | Input | `../data/use-cases/{use-case}/metadata.tsv`, `../data/use-cases/{use-case}/...` |
 | Output | `../results/{use-case}/history_ids.tsv` |
 
+### `run_workflows.py`
+
+Runs every step of a use case on Galaxy from `data/use-cases/<use case>/workflow.yaml`,
+each step into a new history (see `data/README.md` and the use-case READMEs).
+
 ### `download_datasets.py`
 
-Downloads the raw datasets referenced by each use case from Galaxy or remote sources.
-
-- resolves the dataset identifiers associated with each use case
-- fetches the corresponding input files into the local data folders
-- supports reproducible re-downloads for benchmarking and downstream analysis
-- helps keep the repository data directory synchronized with the archived Galaxy histories
+Downloads the tables of a use case from the Galaxy histories of its steps, found by
+tags, into `data/use-cases/<use case>/<setup>/` (or `--out`), each with a
+`.provenance.json`.
 
 | | |
 |---|---|
-| Input | `../data/use-cases/{use-case}/metadata.tsv`, dataset identifiers or Galaxy records |
-| Output | `../data/use-cases/{use-case}/...` |
+| Input | `../data/use-cases/{use-case}/workflow.yaml` |
+| Output | `../data/use-cases/{use-case}/{setup}/*.tsv` |
+
+### `make_use_case_plots.sh`
+
+Draws the use-case plots with mags-visualization from the downloaded tables into
+`../results/use-cases/{use-case}/{setup}/`.
 
 ### `compare_use-cases.ipynb`
 Main MAG quality assessment and summary generation notebook.

@@ -8,7 +8,7 @@ Panel D: GTDB species recovered by one or both setups.
 Panels C and D are drawn only when both setups have gtdb.tsv.
 
 Reads <data_dir>/{single,multi}/checkm2.tsv and gtdb.tsv (CheckM2 quality and
-GTDB-Tk classification of the dereplicated MAGs, as exported by the campaign)
+GTDB-Tk classification of the dereplicated MAGs)
 and writes <out>.png and <out>.svg.
 
     python bin/plot_single_vs_multi_coverage.py                   # bee gut defaults
@@ -20,6 +20,7 @@ and writes <out>.png and <out>.svg.
 """
 
 import argparse
+import os
 
 import matplotlib
 import numpy as np
@@ -126,6 +127,7 @@ def plot(data, out, title):
     if taxonomy:
         taxonomy_panels(c, dd, data, labels)
     fig.suptitle(title, x=0.02, ha="left", fontsize=9, color=INK2, y=0.93 if taxonomy else 1.02)
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     for ext in ("png", "svg"):
         fig.savefig(f"{out}.{ext}", dpi=300, bbox_inches="tight", facecolor=SURF)
 

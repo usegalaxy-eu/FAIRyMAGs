@@ -1,548 +1,387 @@
 #!/usr/bin/env python3
-"""Run a use-case workflow pipeline declared in workflow.yaml.
+"""Rerun a FAIRyMAGs use case from its data/use-cases/<use case>/workflow.yaml.
 
-The manifest identifies workflows, histories, datasets, and collections by
-human-readable names and tags. Galaxy IDs are resolved only in memory.
+The workflow.yaml (schema_version 4) needs no Galaxy ids:
 
-Each step reuses an existing history that already has the requested name and
-tags, and invokes the workflow only when no such history exists. Tag a history
-with 'fail' or 'rerun' to make the runner replace it with a fresh run.
+* `input_history`: the history with the input data, found in your Galaxy account
+  by its tag; each input in it is found by a tag equal to its name. Import it
+  once from `input_history.link` (Galaxy: "Import this history").
+* `workflows`: IWC workflows by name and version. They are looked up in the IWC
+  manifest and fetched from Dockstore (the iwc-workflows release); a version
+  that is not on Dockstore yet is taken from IWC main if that is the same
+  release. `sha256` is the file that ran and is checked.
+* `steps`, in order: the workflow, its inputs (an input of the input history,
+  or an output of an earlier step, optionally without some collection elements:
+  `exclude`) and the parameters given at invocation (all others are defaults).
+  A step with `operation: exclude_elements` runs no workflow; it copies a
+  collection without the listed elements.
+
+The runner imports each workflow once into your account (tagged with its
+checksum, so later runs reuse it) and invokes the steps in order, each into a
+new history tagged with execution.history_tag, use-case-<use case> and the step name
+(bin/download_datasets.py finds the tables by these tags), waiting for one step to finish
+before starting the next. Failed jobs are reported but do not stop the run,
+unless a later step needs an output that does not exist. With the job cache on
+(execution.use_cached_job), restarting after an interruption reuses the jobs
+that already finished.
+
+  --dry-run   find the workflows and the inputs, check them, print the plan
+
+Set GALAXY_API_KEY (or put GALAXY_API=<key> in .env).
 """
 
 import argparse
+import hashlib
+import json
 import os
 import sys
 import time
-from urllib.parse import parse_qs, urlparse
+import urllib.error
+import urllib.parse
+import urllib.request
 
 import yaml
 from bioblend.galaxy import GalaxyInstance
 
-
-TERMINAL_INVOCATION_STATES = {"cancelled", "completed", "failed", "ready"}
-# Galaxy publishes a skipped conditional branch's outputs as null placeholders.
-PLACEHOLDER_EXTENSION = "expression.json"
-PENDING_DATASET_STATES = {
-    "new", "upload", "queued", "running", "setting_metadata", "deferred", "paused",
-}
-FAILED_DATASET_STATES = {"error", "failed_metadata", "discarded"}
+SCHEMA_VERSION = 4
+IWC_MANIFEST = "https://iwc.galaxyproject.org/workflow_manifest.json"
+DOCKSTORE_DESCRIPTOR = "https://dockstore.org/api/ga4gh/trs/v2/tools/{trs}/versions/v{version}/GALAXY/descriptor"
+IWC_MAIN = "https://raw.githubusercontent.com/galaxyproject/iwc/main/{path}"
+TERMINAL_JOB_STATES = {"ok", "error", "deleted", "skipped", "failed", "deleting", "deleted_new"}
+FAILED_JOB_STATES = {"error", "failed"}
 
 
-def norm(value):
-    value = str(value).strip().lstrip("#")
-    if value.lower().startswith("name:"):
-        value = value[5:]
-    return value.casefold()
+# --------------------------------------------------------------------------- manifest
 
 
-def tags_match(item, required=(), excluded=()):
-    tags = {norm(tag) for tag in item.get("tags") or []}
-    return {norm(tag) for tag in required} <= tags and not tags & {norm(tag) for tag in excluded}
-
-
-def exactly_one(items, description):
-    if len(items) != 1:
-        choices = ", ".join(f"{item.get('name')!r} ({item.get('id')})" for item in items) or "none"
-        raise RuntimeError(f"expected exactly one {description}; found {len(items)}: {choices}")
-    return items[0]
-
-
-def workflow_id(link):
-    values = parse_qs(urlparse(link).query).get("id", [])
-    if len(values) != 1:
-        raise ValueError(f"workflow link must contain exactly one id parameter: {link}")
-    return values[0]
-
-
-def resolve_workflow(gi, selector):
-    wid = workflow_id(selector["link"])
-    workflow = gi.workflows.show_workflow(wid)
-    if workflow.get("name") != selector["name"]:
-        raise RuntimeError(
-            f"workflow link resolves to {workflow.get('name')!r}, expected {selector['name']!r}"
-        )
-    if not tags_match(workflow, selector.get("tags", [])):
-        raise RuntimeError(f"workflow {selector['name']!r} lacks required tags {selector.get('tags', [])}")
-    return workflow
-
-
-def resolve_history(gi, selector, excluded=()):
-    matches = [
-        history
-        for history in gi.histories.get_histories(deleted=False)
-        if history.get("name") == selector["name"]
-        and tags_match(history, selector.get("tags", []), excluded)
-    ]
-    return exactly_one(matches, f"history named {selector['name']!r} with tags {selector.get('tags', [])}")
-
-
-def history_tag_set(history):
-    return {norm(tag) for tag in history.get("tags") or []}
-
-
-def find_output_histories(gi, name, tags, excluded=()):
-    return [
-        history
-        for history in gi.histories.get_histories(deleted=False)
-        if history.get("name") == name and tags_match(history, tags, excluded)
-    ]
-
-
-def select_reusable(matches, required_tags):
-    """Pick the single existing history to reuse, or fail if ambiguous.
-
-    Extra tags do not prevent a match, so several histories can match one
-    selector. Prefer the history whose tags are exactly the requested ones and
-    treat anything else as ambiguous rather than guessing.
-    """
-    if len(matches) == 1:
-        return matches[0]
-    exact = [h for h in matches if history_tag_set(h) == {norm(tag) for tag in required_tags}]
-    if len(exact) == 1:
-        return exact[0]
-    choices = ", ".join(
-        f"{h.get('name')!r} ({h['id']}) tags={sorted(history_tag_set(h))}" for h in matches
-    )
-    raise RuntimeError(
-        f"cannot pick a single history to reuse; found {len(matches)}: {choices}. "
-        "Tag the ones you want replaced with 'fail' or 'rerun'."
-    )
-
-
-def describe(items):
-    return ", ".join(f"{i.get('name')!r} state={dataset_state(i)}" for i in items)
-
-
-def check_reusable(gi, history, on_failure):
-    failed = failed_datasets(gi, history["id"])
-    if failed and on_failure == "stop":
-        raise RuntimeError(
-            f"reused history {history['id']} has {len(failed)} failed dataset(s) and "
-            f"on_failure is 'stop': {describe(failed)}. Add the 'fail' tag to re-run the step."
-        )
-    report_failed(f"reused history {history['id']}", failed)
-    return failed
-
-
-def history_contents(gi, history_id):
-    items = []
-    offset = 0
-    while True:
-        batch = gi.datasets.get_datasets(history_id=history_id, limit=500, offset=offset)
-        if not batch:
-            break
-        items.extend(batch)
-        offset += len(batch)
-        if len(batch) < 500:
-            break
-    return items
-
-
-def dataset_state(item):
-    return item.get("state") or "unknown"
-
-
-def unusable(item):
-    return dataset_state(item) in PENDING_DATASET_STATES | FAILED_DATASET_STATES
-
-
-def failed_datasets(gi, history_id):
-    return [item for item in history_contents(gi, history_id)
-            if dataset_state(item) in FAILED_DATASET_STATES]
-
-
-def pending_datasets(gi, history_id):
-    return [item for item in history_contents(gi, history_id)
-            if dataset_state(item) in PENDING_DATASET_STATES]
-
-
-def history_invocations(gi, history_id):
-    """List workflow invocations in a history, for context only.
-
-    Galaxy's invocation `state` is not a reliable running signal: finished
-    histories have been observed reporting 'scheduled' and 'ready'. Dataset
-    states are the authoritative signal, so this is used for reporting.
-    """
-    try:
-        response = gi.make_get_request(f"{gi.url}/invocations", params={"history_id": history_id})
-        return response.json()
-    except Exception as exc:
-        print(f"  warning: could not list invocations for {history_id}: {exc}", flush=True)
-        return []
-
-
-def wait_for_history_ready(gi, history_id, interval, max_seconds):
-    """Attach to a history that is still being produced and wait it out."""
-    deadline = time.monotonic() + max_seconds
-    while True:
-        pending = pending_datasets(gi, history_id)
-        if not pending:
-            return
-        states = ", ".join(
-            f"{i.get('id')}={i.get('state')}" for i in history_invocations(gi, history_id)
-        ) or "none reported"
-        print(
-            f"  history {history_id}: {len(pending)} dataset(s) still pending "
-            f"(invocations: {states})",
-            flush=True,
-        )
-        if time.monotonic() > deadline:
-            raise RuntimeError(
-                f"history {history_id} still has {len(pending)} pending dataset(s) after "
-                f"{max_seconds}s; giving up. It is probably paused on Galaxy."
-            )
-        time.sleep(interval)
-
-
-def resolve_or_wait(gi, history_id, selector, interval, max_seconds):
-    """Resolve content, attaching to a still-running history if necessary.
-
-    Used when a step reuses a history whose workflow was left running, for
-    example because a previous invocation of this script was interrupted.
-    """
-    try:
-        return resolve_content(gi, history_id, selector)
-    except RuntimeError:
-        pending = pending_datasets(gi, history_id)
-        if not pending:
-            raise
-        print(
-            f"  content {selector['name']!r} is not usable yet and history {history_id} has "
-            f"{len(pending)} pending dataset(s): waiting for that run to finish",
-            flush=True,
-        )
-        wait_for_history_ready(gi, history_id, interval, max_seconds)
-        return resolve_content(gi, history_id, selector)
-
-
-def leaf_datasets(collection):
-    for element in collection.get("elements") or []:
-        obj = element.get("object") or {}
-        if element.get("element_type") == "dataset_collection" or obj.get("elements") is not None:
-            yield from leaf_datasets(obj)
-        else:
-            yield obj
-
-
-def is_placeholder_dataset(item):
-    """A skipped step writes a 4-byte expression.json dataset with a null body."""
-    extension = item.get("file_ext") or item.get("extension")
-    return extension == PLACEHOLDER_EXTENSION
-
-
-def is_placeholder_content(gi, item):
-    """True when every dataset behind an output is a skipped-branch placeholder."""
-    if item.get("type") != "collection":
-        return is_placeholder_dataset(item)
-    collection = gi.dataset_collections.show_dataset_collection(item["id"])
-    leaves = list(leaf_datasets(collection))
-    return bool(leaves) and all(is_placeholder_dataset(leaf) for leaf in leaves)
-
-
-def drop_placeholder_copies(gi, history_id, selector, candidates):
-    """Ignore skipped-branch outputs when several copies share one name.
-
-    A workflow that offers two branches for the same input still publishes both
-    output collections: the branch that did not run keeps the same name but holds
-    only placeholder datasets. Name, type and tags cannot separate the two, so the
-    placeholders are dropped instead of reporting a false ambiguity.
-    """
-    real = [item for item in candidates if not is_placeholder_content(gi, item)]
-    if real and len(real) != len(candidates):
-        print(
-            f"  content {selector['name']!r} in history {history_id}: ignoring "
-            f"{len(candidates) - len(real)} skipped-branch placeholder copy/copies",
-            flush=True,
-        )
-    return real or candidates
-
-
-def resolve_content(gi, history_id, selector):
-    """Resolve one dataset or collection by name, type and tags.
-
-    A step is allowed to proceed when the content it needs is usable, even if
-    other datasets in the same history failed. Only the requested content is
-    judged, and only usable states are accepted.
-    """
-    expected_type = selector.get("type")
-    named = []
-    for item in history_contents(gi, history_id):
-        actual_type = "collection" if item.get("type") == "collection" else "dataset"
-        if item.get("name") != selector["name"] or (expected_type and actual_type != expected_type):
-            continue
-        if item.get("deleted") or not tags_match(item, selector.get("tags", [])):
-            continue
-        named.append(item)
-    usable = [item for item in named if not unusable(item)]
-    if len(usable) > 1:
-        usable = drop_placeholder_copies(gi, history_id, selector, usable)
-    if len(usable) == 1:
-        item = usable[0]
-        if is_placeholder_content(gi, item):
-            raise RuntimeError(
-                f"content {selector['name']!r} in history {history_id} is a skipped-branch placeholder"
-            )
-        src = "hdca" if item.get("type") == "collection" else "hda"
-        return {"id": item["id"], "src": src}
-    if len(usable) > 1:
-        raise RuntimeError(
-            f"content {selector['name']!r} in history {history_id} is ambiguous; "
-            f"found {len(usable)} usable copies"
-        )
-    if named:
-        states = ", ".join(f"{i.get('name')!r} state={dataset_state(i)}" for i in named)
-        raise RuntimeError(
-            f"content {selector['name']!r} in history {history_id} exists but is not usable: {states}"
-        )
-    raise RuntimeError(f"content {selector['name']!r} not found in history {history_id}")
-
-
-def report_failed(label, items):
-    if not items:
-        return
-    print(f"  warning: {label}: {len(items)} failed dataset(s); continuing", flush=True)
-    for item in items[:10]:
-        print(f"    - {item.get('name')!r} state={dataset_state(item)}", flush=True)
-    if len(items) > 10:
-        print(f"    ... and {len(items) - 10} more", flush=True)
-
-
-def workflow_inputs(workflow):
-    return {entry["label"]: entry["uuid"] for entry in workflow.get("inputs", {}).values()}
-
-
-def wait_for_invocation(gi, history_id, invocation_id, interval, on_failure):
-    """Wait until the invocation is done and nothing is still running.
-
-    With on_failure 'continue' (the default) failed datasets do not block: they
-    are reported as warnings, and a dependent step stops only if the content it
-    actually needs is missing or unusable. With on_failure 'stop' the first
-    observed failure, or a failed or cancelled invocation, raises immediately.
-    """
-    while True:
-        invocation = gi.workflows.show_invocation(history_id, invocation_id)
-        contents = history_contents(gi, history_id)
-        pending = [i for i in contents if dataset_state(i) in PENDING_DATASET_STATES]
-        failed = [i for i in contents if dataset_state(i) in FAILED_DATASET_STATES]
-        state = invocation.get("state")
-        print(
-            f"  invocation {invocation_id}: {state} "
-            f"pending={len(pending)} failed={len(failed)}",
-            flush=True,
-        )
-        if on_failure == "stop":
-            if failed:
-                raise RuntimeError(
-                    f"invocation {invocation_id} produced {len(failed)} failed dataset(s) "
-                    f"and on_failure is 'stop': {describe(failed)}"
-                )
-            if state in {"failed", "cancelled"}:
-                raise RuntimeError(
-                    f"invocation {invocation_id} ended as {state} and on_failure is 'stop'"
-                )
-        if state in TERMINAL_INVOCATION_STATES and not pending:
-            report_failed(f"history {history_id}", failed)
-            return
-        time.sleep(interval)
-
-
-def source_value(gi, doc, sources, reference, interval, max_seconds):
-    if isinstance(reference, str):
-        if not reference.startswith("source:"):
-            raise ValueError(f"invalid input reference: {reference}")
-        source_name = reference.split(":", 1)[1]
-        if source_name not in sources:
-            selector = doc["sources"][source_name]
-            history = resolve_history(gi, selector["history"], doc.get("exclude_history_tags", []))
-            sources[source_name] = resolve_or_wait(
-                gi, history["id"], selector["content"], interval, max_seconds
-            )
-        return sources[source_name]
-    raise ValueError("step references are resolved separately")
+def load_manifest(path):
+    with open(path) as handle:
+        doc = yaml.safe_load(handle)
+    validate_manifest(doc)
+    return doc
 
 
 def validate_manifest(doc):
-    if doc.get("schema_version") != 2:
-        raise ValueError("workflow.yaml must use schema_version: 2")
-    execution = doc.get("execution", {})
-    if not execution.get("new_history_only"):
-        raise ValueError("execution.new_history_only must be true")
-    on_failure = execution.get("on_failure", "continue")
-    if on_failure not in {"continue", "stop"}:
-        raise ValueError("execution.on_failure must be 'continue' or 'stop'")
-    names = [step["name"] for step in doc.get("steps", [])]
-    if len(names) != len(set(names)):
-        raise ValueError("step names must be unique")
-    known = set()
-    for step in doc.get("steps", []):
-        for reference in step.get("inputs", {}).values():
-            if isinstance(reference, dict) and reference.get("step") not in known:
-                raise ValueError(f"step {step['name']} depends on unknown or later step {reference.get('step')}")
-        known.add(step["name"])
+    if doc.get("schema_version") != SCHEMA_VERSION:
+        raise ValueError(f"workflow.yaml must use schema_version: {SCHEMA_VERSION}")
+    if not (doc.get("execution") or {}).get("history_tag"):
+        raise ValueError("execution.history_tag: the tag for the histories of this run")
+    source = doc.get("input_history") or {}
+    if not source.get("tag") or not source.get("inputs"):
+        raise ValueError("input_history needs 'tag' and 'inputs'")
+    inputs = source["inputs"]
+    for name, spec in inputs.items():
+        if (spec or {}).get("type") not in {"dataset", "collection"}:
+            raise ValueError(f"input {name}: needs 'type' (dataset or collection)")
+    workflows = doc.get("workflows") or {}
+    for key, spec in workflows.items():
+        if not spec.get("name") or not spec.get("version"):
+            raise ValueError(f"workflow {key}: needs 'name' and 'version'")
+    for key, entries in (doc.get("tables") or {}).items():
+        if key not in workflows:
+            raise ValueError(f"tables: unknown workflow {key!r}")
+        for entry in entries:
+            if not entry.get("file") or not entry.get("tag"):
+                raise ValueError(f"tables of {key}: every entry needs 'file' and 'tag'")
+    seen = set()
+    for step in doc.get("steps") or []:
+        name = step.get("name")
+        if not name or name in seen:
+            raise ValueError(f"step names must be present and unique: {name!r}")
+        if step.get("operation") == "exclude_elements":
+            if not step.get("exclude") or not step.get("output"):
+                raise ValueError(f"step {name}: exclude_elements needs 'exclude' and 'output'")
+        elif step.get("operation"):
+            raise ValueError(f"step {name}: unknown operation {step['operation']!r}")
+        elif step.get("workflow") not in workflows:
+            raise ValueError(f"step {name}: unknown workflow {step.get('workflow')!r}")
+        for label, ref in step_refs(step).items():
+            if "input" in ref:
+                if ref["input"] not in inputs:
+                    raise ValueError(f"step {name}, {label}: unknown input {ref['input']!r}")
+            elif ref.get("step") not in seen:
+                raise ValueError(f"step {name}, {label}: {ref.get('step')!r} is not an earlier step")
+            elif not ref.get("output"):
+                raise ValueError(f"step {name}, {label}: step reference needs 'output'")
+        seen.add(name)
 
 
-def short(value):
-    """Abbreviate a Galaxy id. Ids share a long common prefix, so keep the tail."""
-    if value is None:
-        return "-"
-    value = str(value)
-    return f"{value[:4]}..{value[-8:]}" if len(value) > 14 else value
+def step_refs(step):
+    if step.get("operation") == "exclude_elements":
+        return {"input": step["input"]}
+    return step.get("inputs") or {}
 
 
-def build_plan(gi, doc):
-    """Resolve every step before anything runs, so the whole plan is visible first."""
-    base_tags = doc.get("history_tags", [])
-    excluded = doc.get("exclude_history_tags", [])
-    plan = []
-    for step in doc["steps"]:
-        workflow = resolve_workflow(gi, step["workflow"])
-        labels = workflow_inputs(workflow)
-        unknown = set(step.get("inputs", {})) | set(step.get("parameters", {}))
-        unknown -= set(labels)
-        if unknown:
-            raise RuntimeError(
-                f"unknown input/parameter labels for {workflow['name']}: {sorted(unknown)}"
-            )
-        tags = [*base_tags, *step.get("tags", [])]
-        target = step["output_history"]["name"]
-        existing = find_output_histories(gi, target, tags, excluded)
-        reusable = select_reusable(existing, tags) if existing else None
-        plan.append({
-            "step": step,
-            "workflow": workflow,
-            "labels": labels,
-            "tags": tags,
-            "target": target,
-            "existing": existing,
-            "reusable": reusable,
-        })
-    return plan
+# --------------------------------------------------------------------------- workflows
 
 
-def print_plan(doc, plan, dry_run):
-    creates = [p for p in plan if p["reusable"] is None]
-    print(
-        f"PLAN use case {doc.get('use_case', '?')} on {doc['galaxy_url']}: "
-        f"{len(plan)} steps, will create {len(creates)}, reuse {len(plan) - len(creates)}"
-    )
-    print(f"  {'#':>2}  {'step':<32} {'action':<7} {'history':<14} workflow")
-    for number, p in enumerate(plan, 1):
-        action = "reuse" if p["reusable"] is not None else "CREATE"
-        history_id = short(p["reusable"]["id"]) if p["reusable"] is not None else "(new)"
-        print(
-            f"  {number:>2}  {p['step']['name']:<32} {action:<7} {history_id:<14} "
-            f"{p['workflow']['name']}"
-        )
-        if p["reusable"] is None:
-            for history in p["existing"]:
-                print(
-                    f"      note: history {history['id']} exists but is not reusable "
-                    f"(tags={sorted(history_tag_set(history))})"
-                )
+def get_url(url, timeout=120):
+    with urllib.request.urlopen(url, timeout=timeout) as response:
+        return response.read()
+
+
+def iwc_entry(manifest, name):
+    """The IWC manifest entry of the workflow called `name`."""
+    entries = [w for category in manifest for w in category.get("workflows", [])
+               if (w.get("definition") or {}).get("name") == name]
+    if len(entries) != 1:
+        raise RuntimeError(f"IWC has {len(entries)} workflows named {name!r}")
+    return entries[0]
+
+
+def fetch_workflow(spec, manifest, get=get_url):
+    """Find an IWC workflow by name and version; return (workflow dict, where it came from)."""
+    entry = iwc_entry(manifest, spec["name"])
+    version = str(spec["version"])
+    url = DOCKSTORE_DESCRIPTOR.format(trs=urllib.parse.quote(entry["trsID"], safe=""), version=version)
+    try:
+        raw = json.loads(get(url))["content"].encode()
+        origin = f"Dockstore {entry['trsID']} v{version}"
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404 or str(entry["definition"].get("release")) != version:
+            raise RuntimeError(f"{spec['name']} v{version} is not on Dockstore and not the current IWC release") from exc
+        path = entry["repoPath"].removeprefix("./") + entry["primaryDescriptorPath"]
+        raw = get(IWC_MAIN.format(path=path))
+        origin = f"IWC main {path} (v{version} not on Dockstore yet)"
+    ga = json.loads(raw)
+    if str(ga.get("release")) != version:
+        raise RuntimeError(f"{spec['name']}: got release {ga.get('release')}, expected {version}")
+    digest = hashlib.sha256(raw).hexdigest()
+    if spec.get("sha256") and digest != spec["sha256"]:
+        raise RuntimeError(f"{spec['name']} v{version}: sha256 {digest} does not match {spec['sha256']}")
+    return ga, origin
+
+
+def checksum_tag(ga):
+    raw = json.dumps(ga, sort_keys=True).encode()
+    return f"sha256-{hashlib.sha256(raw).hexdigest()[:16]}"
+
+
+def import_workflow(gi, ga, dry_run=False):
+    """Return the id of the workflow in the user's account; import it once (not in a dry run)."""
+    tag = checksum_tag(ga)
+    for workflow in gi.workflows.get_workflows():
+        if tag in (workflow.get("tags") or []) and not workflow.get("deleted"):
+            return workflow["id"]
     if dry_run:
-        print("\n--dry-run: nothing will be created or invoked.")
+        return None
+    ga = dict(ga, tags=sorted(set(ga.get("tags") or []) | {tag}))
+    return gi.workflows.import_workflow_dict(ga)["id"]
+
+
+def workflow_labels(ga):
+    """Labels of the workflow's inputs (datasets, collections and parameters)."""
+    kinds = {"data_input", "data_collection_input", "parameter_input"}
+    return {s.get("label") for s in ga["steps"].values() if s.get("type") in kinds and s.get("label")}
+
+
+# --------------------------------------------------------------------------- inputs
+
+
+def find_input_history(gi, tag):
+    histories = gi.make_get_request(f"{gi.url}/histories", params={"keys": "id,name,tags,deleted,purged"}).json()
+    found = [h for h in histories if tag in (h.get("tags") or []) and not h.get("deleted") and not h.get("purged")]
+    if len(found) != 1:
+        names = ", ".join(f"{h['name']} ({h['id']})" for h in found)
+        raise RuntimeError(f"{len(found)} histories tagged {tag}{': ' + names if names else ''}; "
+                           "import the input history once (input_history.link) and keep one copy")
+    return found[0]
+
+
+def find_inputs(gi, history_id, specs):
+    """Map each input name to {'id', 'src'}: the item tagged with that name in the input history."""
+    contents = gi.histories.show_history(history_id, contents=True, deleted=False, visible=True)
+    found = {}
+    for name, spec in specs.items():
+        hits = [c for c in contents if name in (c.get("tags") or [])]
+        if len(hits) != 1:
+            raise RuntimeError(f"input {name}: {len(hits)} items tagged {name} in the input history")
+        kind = hits[0]["history_content_type"]
+        if (kind == "dataset_collection") != (spec["type"] == "collection"):
+            raise RuntimeError(f"input {name}: expected a {spec['type']}, found a {kind}")
+        found[name] = {"id": hits[0]["id"], "src": "hdca" if kind == "dataset_collection" else "hda"}
+    return found
+
+
+# --------------------------------------------------------------------------- collections
+
+
+def element_identifiers(collection, exclude=()):
+    """Element identifiers for a new collection with the same datasets, minus `exclude`."""
+    out = []
+    for element in collection["elements"]:
+        if element["element_identifier"] in exclude:
+            continue
+        obj = element["object"]
+        if element.get("element_type") == "dataset_collection":
+            out.append({
+                "name": element["element_identifier"],
+                "src": "new_collection",
+                "collection_type": obj["collection_type"],
+                "element_identifiers": element_identifiers(obj),
+            })
+        else:
+            out.append({"name": element["element_identifier"], "src": "hda", "id": obj["id"]})
+    return out
+
+
+def filtered_collection(gi, history_id, hdca_id, exclude, name):
+    collection = gi.dataset_collections.show_dataset_collection(hdca_id)
+    present = {e["element_identifier"] for e in collection["elements"]}
+    missing = set(exclude) - present
+    if missing:
+        raise RuntimeError(f"elements to exclude not found in collection {hdca_id}: {sorted(missing)}")
+    new = gi.histories.create_dataset_collection(history_id, {
+        "name": name,
+        "collection_type": collection["collection_type"],
+        "element_identifiers": element_identifiers(collection, set(exclude)),
+        "copy_elements": False,  # same datasets, so the Galaxy job cache still matches
+    })
+    print(f"  built {name!r}: {len(present) - len(exclude)} of {len(present)} elements", flush=True)
+    return {"id": new["id"], "src": "hdca"}
+
+
+# --------------------------------------------------------------------------- running
+
+
+def invocation_outputs(invocation):
+    outputs = {label: {"id": v["id"], "src": "hda"} for label, v in (invocation.get("outputs") or {}).items()}
+    outputs.update({label: {"id": v["id"], "src": "hdca"}
+                    for label, v in (invocation.get("output_collections") or {}).items()})
+    return outputs
+
+
+def wait_for_invocation(gi, invocation_id, interval):
+    """Wait until the invocation is scheduled and all of its jobs have ended."""
+    while True:
+        invocation = gi.invocations.show_invocation(invocation_id)
+        state = invocation["state"]
+        if state in {"failed", "cancelled"}:
+            raise RuntimeError(f"invocation {invocation_id} {state}: {invocation.get('messages')}")
+        summary = gi.invocations.get_invocation_step_jobs_summary(invocation_id)
+        states = {}
+        for step in summary:
+            for job_state, count in (step.get("states") or {}).items():
+                states[job_state] = states.get(job_state, 0) + count
+        running = sum(n for s, n in states.items() if s not in TERMINAL_JOB_STATES)
+        print(f"  invocation {invocation_id}: {state}, jobs {states}", flush=True)
+        if state == "scheduled" and not running:
+            failed = sum(n for s, n in states.items() if s in FAILED_JOB_STATES)
+            if failed:
+                print(f"  warning: {failed} failed job(s); later steps continue with what exists", flush=True)
+            return gi.invocations.show_invocation(invocation_id)
+        time.sleep(interval)
+
+
+def resolve_ref(ref, inputs, outputs):
+    if "input" in ref:
+        return inputs[ref["input"]]
+    produced = outputs.get(ref["step"]) or {}
+    if ref["output"] not in produced:
+        raise RuntimeError(f"step {ref['step']} has no output {ref['output']!r}")
+    return produced[ref["output"]]
+
+
+def history_name(doc, step):
+    if step.get("operation"):
+        what = step["name"].replace("_", " ")
+    else:
+        spec = doc["workflows"][step["workflow"]]
+        what = f"{spec['name']} v{spec['version']}"
+    return f"{doc['title']} | {step.get('setup', '')} | {what}"
+
+
+def run_tags(doc, step):
+    """Tags of a new history; bin/download_datasets.py finds the step's history by them."""
+    return [doc["execution"]["history_tag"], f"use-case-{doc['use_case']}", step["name"]]
+
+
+def run_step(gi, doc, step, inputs, outputs, workflow_ids, interval):
+    history = gi.histories.create_history(name=history_name(doc, step))
+    hid = history["id"]
+    gi.histories.update_history(hid, tags=run_tags(doc, step))
+    print(f"  history {hid}: {history['name']}", flush=True)
+    if step.get("operation") == "exclude_elements":
+        source = resolve_ref(step["input"], inputs, outputs)
+        new = filtered_collection(gi, hid, source["id"], step["exclude"], step["output"])
+        return {"history": hid, "invocation": None, "outputs": {step["output"]: new}}
+
+    values = {}
+    for label, ref in (step.get("inputs") or {}).items():
+        value = resolve_ref(ref, inputs, outputs)
+        if ref.get("exclude"):
+            name = f"{ref.get('output', ref.get('input'))} without {len(ref['exclude'])} element(s)"
+            value = filtered_collection(gi, hid, value["id"], ref["exclude"], name)
+        values[label] = value
+    values.update(step.get("parameters") or {})
+    invocation = gi.workflows.invoke_workflow(
+        workflow_ids[step["workflow"]], inputs=values, history_id=hid, inputs_by="name",
+        use_cached_job=bool(doc.get("execution", {}).get("use_cached_job")),
+    )
+    print(f"  invocation {invocation['id']}", flush=True)
+    done = wait_for_invocation(gi, invocation["id"], interval)
+    return {"history": hid, "invocation": invocation["id"], "outputs": invocation_outputs(done)}
+
+
+def check_labels(doc, workflows):
+    """Inputs and parameters of each step must be inputs of its workflow."""
+    problems = []
+    for step in doc["steps"]:
+        if step.get("operation"):
+            continue
+        labels = workflow_labels(workflows[step["workflow"]])
+        given = set(step.get("inputs") or {}) | set(step.get("parameters") or {})
+        if given - labels:
+            problems.append(f"{step['name']}: not workflow inputs: {sorted(given - labels)}")
+    return problems
+
+
+def print_plan(doc, origins):
+    print(f"{doc['title']} on {doc['galaxy_url']}: {len(doc['steps'])} step(s)")
+    for key, origin in origins.items():
+        spec = doc["workflows"][key]
+        print(f"  workflow {key}: {spec['name']} v{spec['version']} from {origin}")
+    for step in doc["steps"]:
+        what = step.get("workflow") or step.get("operation")
+        excluded = [e for ref in step_refs(step).values() for e in ref.get("exclude", [])] + step.get("exclude", [])
+        extra = f"  (without {', '.join(excluded)})" if excluded else ""
+        print(f"  {step['name']:<36} {what}{extra}")
     print(flush=True)
 
 
-def execute_plan(gi, doc, plan, interval, max_seconds, on_failure, dry_run):
-    execution = doc["execution"]
-    sources = {}
-    runs = {}
-    results = []
-    for number, p in enumerate(plan, 1):
-        step, workflow, labels = p["step"], p["workflow"], p["labels"]
-        print(f"\nSTEP {number}/{len(plan)} {step['name']}: {workflow['name']}")
-        print(f"  tags: {', '.join(p['tags'])}")
-        if p["reusable"] is not None:
-            print(f"  reusing existing history {p['reusable']['id']}: workflow will NOT be invoked")
-        else:
-            print("  creating a new history and invoking the workflow")
-        if dry_run:
-            continue
+def run(config, api_key, dry_run=False, interval=None):
+    doc = load_manifest(config)
+    manifest = json.loads(get_url(IWC_MANIFEST))
+    used = sorted({s["workflow"] for s in doc["steps"] if s.get("workflow")})
+    fetched = {key: fetch_workflow(doc["workflows"][key], manifest) for key in used}
+    workflows = {key: ga for key, (ga, _) in fetched.items()}
+    print_plan(doc, {key: origin for key, (_, origin) in fetched.items()})
 
-        started = time.monotonic()
-        if p["reusable"] is not None:
-            failed = check_reusable(gi, p["reusable"], on_failure)
-            history_id = p["reusable"]["id"]
-            runs[step["name"]] = {"history_id": history_id, "invocation_id": None, "reused": True}
-            results.append({
-                "step": step["name"], "action": "reuse", "history": history_id,
-                "invocation": None, "failed": len(failed),
-                "seconds": time.monotonic() - started,
-            })
-            continue
-
-        resolved = {}
-        for label, reference in step.get("inputs", {}).items():
-            if isinstance(reference, str):
-                value = source_value(gi, doc, sources, reference, interval, max_seconds)
-            else:
-                parent = reference["step"]
-                if parent not in runs:
-                    raise RuntimeError(f"step {parent} has not run")
-                value = resolve_or_wait(
-                    gi, runs[parent]["history_id"], reference["content"], interval, max_seconds
-                )
-            resolved[labels[label]] = value
-        for label, value in step.get("parameters", {}).items():
-            resolved[labels[label]] = value
-
-        history = gi.histories.create_history(name=p["target"])
-        gi.histories.update_history(history["id"], tags=[f"name:{tag}" for tag in p["tags"]])
-        invocation = gi.workflows.invoke_workflow(
-            workflow["id"],
-            inputs=resolved,
-            history_id=history["id"],
-            inputs_by="step_uuid",
-            use_cached_job=execution.get("use_cached_job", False),
-        )
-        runs[step["name"]] = {
-            "history_id": history["id"],
-            "invocation_id": invocation["id"],
-            "reused": False,
-        }
-        print(f"  history={history['id']} invocation={invocation['id']}", flush=True)
-        wait_for_invocation(gi, history["id"], invocation["id"], interval, on_failure)
-        results.append({
-            "step": step["name"], "action": "create", "history": history["id"],
-            "invocation": invocation["id"], "failed": len(failed_datasets(gi, history["id"])),
-            "seconds": time.monotonic() - started,
-        })
-    return runs, results
-
-
-def print_summary(results):
-    print("\nSUMMARY")
-    header = (f"  {'step':<32} {'action':<7} {'history':<14} {'invocation':<18} "
-              f"{'failed':>7} {'time':>9}")
-    print(header)
-    print("  " + "-" * (len(header) - 2))
-    for r in results:
-        print(
-            f"  {r['step']:<32} {r['action']:<7} {short(r['history']):<14} "
-            f"{short(r['invocation']):<18} {r['failed']:>7} {r['seconds']:>8.1f}s"
-        )
-    created = sum(1 for r in results if r["action"] == "create")
-    reused = sum(1 for r in results if r["action"] == "reuse")
-    print(f"\n  created {created}, reused {reused}")
-
-
-def run(config_path, api_key, dry_run=False, poll_interval=None, max_wait_minutes=None):
-    with open(config_path) as handle:
-        doc = yaml.safe_load(handle)
-    validate_manifest(doc)
     gi = GalaxyInstance(url=doc["galaxy_url"], key=api_key)
-    execution = doc["execution"]
-    interval = poll_interval or execution.get("poll_interval_seconds", 30)
-    on_failure = execution.get("on_failure", "continue")
-    max_seconds = (max_wait_minutes or execution.get("max_wait_minutes", 1440)) * 60
+    source = find_input_history(gi, doc["input_history"]["tag"])
+    inputs = find_inputs(gi, source["id"], doc["input_history"]["inputs"])
+    print(f"input history: {source['name']} ({source['id']}); inputs: {', '.join(inputs)}")
+    problems = check_labels(doc, workflows)
+    for problem in problems:
+        print(f"PROBLEM: {problem}")
+    if problems:
+        raise RuntimeError(f"{len(problems)} problem(s); nothing was run")
+    workflow_ids = {key: import_workflow(gi, ga, dry_run) for key, ga in workflows.items()}
+    if dry_run:
+        print("--dry-run: workflows and inputs found and checked, nothing run.")
+        return {}
 
-    plan = build_plan(gi, doc)
-    print_plan(doc, plan, dry_run)
-    runs, results = execute_plan(gi, doc, plan, interval, max_seconds, on_failure, dry_run)
-    if not dry_run:
-        print_summary(results)
-    return runs
+    interval = interval or doc.get("execution", {}).get("poll_interval_seconds", 60)
+    outputs, results = {}, {}
+    for step in doc["steps"]:
+        print(f"\nSTEP {step['name']}", flush=True)
+        result = run_step(gi, doc, step, inputs, outputs, workflow_ids, interval)
+        outputs[step["name"]] = result["outputs"]
+        results[step["name"]] = result
+    print("\nNew histories (history / invocation per step):")
+    print(yaml.safe_dump({name: {"history": r["history"], "invocation": r["invocation"]}
+                          for name, r in results.items()}, sort_keys=False))
+    return results
 
 
 def api_key_from_env():
@@ -555,37 +394,18 @@ def api_key_from_env():
             for line in handle:
                 name, separator, value = line.strip().partition("=")
                 if separator and name in {"GALAXY_API_KEY", "GALAXY_API"}:
-                    return value
+                    return value.strip().strip("'\"")
     raise RuntimeError("set GALAXY_API_KEY (or GALAXY_API) or add it to .env")
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("config", help="path to a use-case workflow.yaml")
-    # Campaign mode is local-only: it delegates to bin/workflow_campaign.py, which
-    # is untracked (.gitignore) while the fairymags-campaign and
-    # fairymags-downloads user services still run from this checkout.
-    parser.add_argument("--campaign", action="store_true", help="run a persistent, version-pinned campaign")
-    parser.add_argument("--once", action="store_true", help="perform one campaign scheduling cycle")
-    parser.add_argument("--export-only", action="store_true", help="collect campaign outputs without scheduling")
-    parser.add_argument("--dry-run", action="store_true", help="resolve and validate without creating histories")
-    parser.add_argument("--poll-interval", type=int, help="override polling interval in seconds")
-    parser.add_argument(
-        "--max-wait-minutes", type=int,
-        help="give up waiting on a still-running history after this many minutes (default 1440)",
-    )
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("config", help="data/use-cases/<use case>/workflow.yaml")
+    parser.add_argument("--dry-run", action="store_true", help="find and check everything, run nothing")
+    parser.add_argument("--poll-interval", type=int, help="seconds between status checks")
     args = parser.parse_args()
     try:
-        if args.campaign:
-            from workflow_campaign import run_campaign
-
-            run_campaign(args.config, api_key_from_env(), once=args.once, dry_run=args.dry_run,
-                         export_only=args.export_only)
-            return
-        run(
-            args.config, api_key_from_env(), args.dry_run, args.poll_interval,
-            args.max_wait_minutes,
-        )
+        run(args.config, api_key_from_env(), args.dry_run, args.poll_interval)
     except (KeyError, RuntimeError, ValueError) as exc:
         sys.exit(f"ERROR: {exc}")
 

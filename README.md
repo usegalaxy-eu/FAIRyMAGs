@@ -123,6 +123,9 @@ Install in a conda environment:
    ```bash
    conda create -n fairymags -c conda-forge -c bioconda --file requirements.txt -y
    conda activate fairymags
+   # mags-visualization 0.2.0, which draws the use-case plots, is not on bioconda yet
+   # (bioconda/bioconda-recipes#73166); until then install it from its release:
+   pip install --no-deps "git+https://github.com/usegalaxy-eu/MAGs-visualization@v0.2.0"
    ```
 
 3. **Add Galaxy API key**

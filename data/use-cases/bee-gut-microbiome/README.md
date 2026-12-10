@@ -95,3 +95,17 @@ python3 bin/plot_single_vs_multi_coverage.py   # single- vs multi-coverage, bee 
 
 The plots go to `results/use-cases/bee-gut-microbiome/`; `git diff --stat` then shows what changed
 compared with the published results.
+
+### 4. Explore the MAGs
+
+```bash
+jupyter nbconvert --to notebook --execute --inplace bin/explore-bee-gut-microbiome-use-case.ipynb
+```
+
+`bin/explore-bee-gut-microbiome-use-case.ipynb` summarises the MAGs: quality classes (MIMAG), taxonomy, abundance and
+annotation of the species-level clusters. The notebook analyses one setup at a time: set `setup` in its first code cell to `single` (the default, whose run is saved in the notebook) or `multi`. It reads the tables of step 2 and
+writes `reps.tsv` (one row per species-level cluster) to `results/use-cases/bee-gut-microbiome/<setup>/`.
+
+It also draws PCA plots of the relative abundance (`*pca*.png`, `*biplot*.png`) and compares
+the MAGs with the expert evaluation in `expert_evaluation.xlsx`. That evaluation was made for
+the MAGs of the run before the 2026-11 rerun and is not matched to the current MAG names.

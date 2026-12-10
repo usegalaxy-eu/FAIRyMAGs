@@ -102,3 +102,13 @@ python3 bin/plot_single_vs_multi_coverage.py --data-dir data/use-cases/termite-h
 
 The plots go to `results/use-cases/termite-head-microbiome/`; `git diff --stat` then shows what changed
 compared with the published results.
+
+### 4. Explore the MAGs
+
+```bash
+jupyter nbconvert --to notebook --execute --inplace bin/explore-termite-head-microbiome-use-case.ipynb
+```
+
+`bin/explore-termite-head-microbiome-use-case.ipynb` summarises the MAGs: quality classes (MIMAG), taxonomy, abundance and
+annotation of the species-level clusters. The notebook analyses one setup at a time: set `setup` in its first code cell to `individual` (the default, whose run is saved in the notebook) or `grouped`. It reads the tables of step 2 and
+writes `reps.tsv` (one row per species-level cluster) to `results/use-cases/termite-head-microbiome/<setup>/`.

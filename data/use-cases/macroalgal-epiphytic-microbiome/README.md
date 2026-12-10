@@ -84,3 +84,13 @@ bin/make_use_case_plots.sh macroalgal-epiphytic-microbiome/single
 
 The plots go to `results/use-cases/macroalgal-epiphytic-microbiome/`; `git diff --stat` then shows what changed
 compared with the published results.
+
+### 4. Explore the MAGs
+
+```bash
+jupyter nbconvert --to notebook --execute --inplace bin/explore-macroalgal-epiphytic-microbiome-use-case.ipynb
+```
+
+`bin/explore-macroalgal-epiphytic-microbiome-use-case.ipynb` summarises the MAGs: quality classes (MIMAG), taxonomy, abundance and
+annotation of the species-level clusters. It analyses the `single` setup. It reads the tables of step 2 and
+writes `reps.tsv` (one row per species-level cluster) to `results/use-cases/macroalgal-epiphytic-microbiome/<setup>/`.

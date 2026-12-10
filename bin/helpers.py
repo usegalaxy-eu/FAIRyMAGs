@@ -1,4 +1,4 @@
-"""Helper functions for the aeromicrobiome exploration notebook."""
+"""Helper functions for the use-case exploration notebooks."""
 
 from __future__ import annotations
 
@@ -33,21 +33,26 @@ def notebook_display(obj: object) -> None:
         print(obj)
 
 
-def resolve_uc_path(uc_name: str) -> tuple[Path, Path]:
-    """Resolve the data and result directories for a given use-case name.
-    
+def resolve_uc_path(uc_name: str, setup: str | None = None) -> tuple[Path, Path]:
+    """Resolve the data and result directories for a given use case and setup.
+
     Parameters
     ----------
     uc_name:
-        Name of the use-case.
+        Name of the use case, e.g. ``aeromicrobiome``.
+    setup:
+        Setup folder of the use case, e.g. ``megahit``; None for the use-case folder.
 
     Returns
     -------
     tuple[Path, Path]
-        Data and result directories for the use-case.
+        Data and result directories (``../data/use-cases/<uc>/<setup>`` and
+        ``../results/use-cases/<uc>/<setup>``).
     """
     data_dp = Path("../data/use-cases/") / uc_name
     result_dp = Path("../results/use-cases/") / uc_name
+    if setup:
+        data_dp, result_dp = data_dp / setup, result_dp / setup
     return data_dp, result_dp
 
 
@@ -132,22 +137,28 @@ def load_df(df_dp: Path, sep="\t", index_col: int = -1, genome_name_col: str = "
     return df
 
 
-def load_dfs(uc_name) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def load_dfs(uc_name, setup: str | None = None) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Load dataframes from the use-case data directories and merge them for analysis.
+
+    The tables come from ``../data/use-cases/<uc>/<setup>/``, the sample table from
+    ``../data/use-cases/<uc>/metadata.tsv``; ``reps.tsv`` is written to
+    ``../results/use-cases/<uc>/<setup>/``.
 
     Parameters
     ----------
     uc_name:
-        Name of the use-case.
+        Name of the use case.
+    setup:
+        Setup folder of the use case, e.g. ``megahit`` or ``single``.
 
     Returns
     -------
     tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]
         Metadata, representative MAGs, and coverage DataFrames in that order.
     """
-    data_dp, result_dp = resolve_uc_path(uc_name)
+    data_dp, result_dp = resolve_uc_path(uc_name, setup)
 
-    metadata_df = _load_metadata(data_dp)
+    metadata_df = _load_metadata(resolve_uc_path(uc_name)[0])
     coverage_df = load_df(data_dp / "coverm.tsv")
 
     reps_df, drep_df = _build_base_reps_df(data_dp)

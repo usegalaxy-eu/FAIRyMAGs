@@ -23,7 +23,9 @@ jupyter nbconvert --to notebook --execute --inplace bin/compare_use-cases.ipynb
 ## Reproduce the benchmark
 
 The benchmark compares the MAGs of several workflows on the CAMI II plant-associated short
-reads. Its tables in `data/benchmark/` come from the dRep benchmark on usegalaxy.eu:
+reads. Its tables in `data/benchmark/` come from the
+[dRep benchmark history](https://usegalaxy.eu/u/paulzierep/h/drep-fairymags-benchmark-results-v8-checkm2-filtered-iwc-mags-1-0-1)
+on usegalaxy.eu:
 `cdb_clusters_95.tsv` and `cdb_clusters_90.tsv` are the dRep clusters at 95% and 90% ANI, and
 `checkm2.tsv` is the CheckM2 report of all genomes. `cami_reference_depth.tsv` is computed from
 the CAMI simulation setup with `cami_reference_depth.py` (see below). Then:

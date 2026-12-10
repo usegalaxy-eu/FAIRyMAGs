@@ -14,7 +14,10 @@ The workflows take paired-end short-read metagenomes and can add Nanopore and/or
 
 The suite is modular. After quality control and host removal, one **MAGs generation** workflow does the sample grouping, assembly, binning, bin refinement, dereplication and quality assessment; its embedded assembly and binning workflows are also available on their own. The dereplicated MAGs are then annotated by three independent workflows (taxonomy, genome annotation and functional annotation) that can run in parallel.
 
-This repository also includes the scripts and step-by-step instructions required to reproduce all analyses presented in the accompanying manuscript. This includes: the notebook to generate the plots for the [comparison of different MAGs workflows](bin/README.md) as well as the plots to [visualize the 4 investigated use cases](bin/README.md).
+This repository also includes the scripts and step-by-step instructions required to reproduce all analyses presented in the accompanying manuscript:
+
+* [Benchmark](bin/README.md#reproduce-the-benchmark): comparison of different MAGs workflows on the CAMI II plant dataset
+* [Use cases](bin/README.md#reproduce-the-use-cases): the 4 investigated real-world datasets
 
 The workflows were developed by the [FAIRyMAGs project](https://elixir-europe.org/how-we-work/scientific-programme/science/bfsp/fairymags) under the [ELIXIR Scientific Programme 2024–28](https://elixir-europe.org/how-we-work/scientific-programme).
 

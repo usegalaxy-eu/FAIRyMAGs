@@ -21,8 +21,8 @@ python3 bin/download_datasets.py data/use-cases/<use case>/workflow.yaml # downl
 bin/make_use_case_plots.sh <use case>/<setup> ...                        # 3. draw the plots
 ```
 
-Both Python scripts take `--dry-run`. Set `GALAXY_API_KEY` (or `GALAXY_API`) in the
-environment or in the repository `.env` file.
+Both Python scripts take `--dry-run` and read the Galaxy API key from the line
+`GALAXY_API=<key>` in the `.env` file at the repository root.
 
 ### How tables are found
 

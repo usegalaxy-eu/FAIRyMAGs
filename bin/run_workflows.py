@@ -27,7 +27,8 @@ that already finished.
 
   --dry-run   find the workflows and the inputs, check them, print the plan
 
-Set GALAXY_API_KEY (or put GALAXY_API=<key> in .env).
+Put GALAXY_API=<key> into .env at the repository root (GALAXY_API_KEY in the
+environment also works).
 """
 
 import argparse

@@ -19,7 +19,8 @@ Usage:
   --overwrite    download tables that already exist again
   --allow-error  write collections with failed elements, without those elements
 
-Set GALAXY_API_KEY (or put GALAXY_API=<key> in .env).
+Put GALAXY_API=<key> into .env at the repository root (GALAXY_API_KEY in the
+environment also works).
 """
 
 import argparse

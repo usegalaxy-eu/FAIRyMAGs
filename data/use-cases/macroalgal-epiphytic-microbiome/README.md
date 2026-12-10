@@ -25,11 +25,12 @@ Failed stages were otherwise resubmitted unchanged into a new history (job cache
 `workflow.yaml` holds everything needed: the input history (found by its tag), the IWC
 workflows (by name and version), the parameters of every step, the samples and bins removed
 above, and the outputs that are saved as tables. You need an account on usegalaxy.eu and its
-API key (User > Preferences > Manage API Key).
+API key (User > Preferences > Manage API Key). Put the key into a file `.env` at the root of
+the repository (it is ignored by git); both scripts read it from there:
 
 ```bash
 pip install bioblend pyyaml
-export GALAXY_API_KEY=<your usegalaxy.eu API key>
+echo "GALAXY_API=<your usegalaxy.eu API key>" >> .env
 ```
 
 ### 1. Run the workflows

@@ -67,23 +67,13 @@ Compares MAG recovery pipelines (for example metaspades individual vs. spades in
 | marine-use-case | Macroalgal microbiome | PRJNA915238 |
 | termite-use-case | Termite head microbiome (unpublished) | - |
 
-### `lookup_history_ids.py`
-
-Looks up the Galaxy history identifiers associated with the datasets used in each use case.
-
-- resolves sample or dataset names to the corresponding Galaxy history IDs
-- helps trace analyses back to archived histories for reproducibility
-- supports cross-referencing metadata tables with downloadable datasets
-
-| | |
-|---|---|
-| Input | `../data/use-cases/{use-case}/metadata.tsv`, `../data/use-cases/{use-case}/...` |
-| Output | `../results/{use-case}/history_ids.tsv` |
-
 ### `run_workflows.py`
 
 Runs every step of a use case on Galaxy from `data/use-cases/<use case>/workflow.yaml`,
-each step into a new history (see `data/README.md` and the use-case READMEs).
+each step into a new history (see the use-case READMEs). It tags each history with
+`execution.history_tag` of `workflow.yaml`, `use-case-<use case>` and the step name. It and
+`download_datasets.py` take `--dry-run` and read the Galaxy API key from the line `GALAXY_API=<key>` in
+the `.env` file at the repository root.
 
 ### `download_datasets.py`
 
@@ -95,6 +85,22 @@ tags, into `data/use-cases/<use case>/<setup>/` (or `--out`), each with a
 |---|---|
 | Input | `../data/use-cases/{use-case}/workflow.yaml` |
 | Output | `../data/use-cases/{use-case}/{setup}/*.tsv` |
+
+It finds the history of every step by its tags: `execution.history_tag` of `workflow.yaml`
+(`fairymags-reproduction` unless you change it, or `--tag`, e.g. `--tag fairymags-publication`
+for the published histories), `use-case-<use case>` and the step name. In each history it
+picks every table listed under `tables` in `workflow.yaml` by the Galaxy tag the workflow puts
+on that output. When several outputs carry the same tag:
+
+- `name:` keeps those whose name contains that text,
+- `concat: true` prefers a collection and concatenates its elements, keeping the
+  header once,
+- `pick: last` keeps the one with the highest history number (CheckM2 runs on the
+  pooled bins and later, under the same name, on the dereplicated MAGs).
+
+Existing files are kept unless `--overwrite` is given. A collection that still has
+pending elements is skipped, so an unfinished run never writes a half-filled table;
+with `--allow-error` a collection with failed elements is written without them.
 
 ### `make_use_case_plots.sh`
 
@@ -114,9 +120,9 @@ Main MAG quality assessment and summary generation notebook.
 
 | | |
 |---|---|
-| Input | `../data/use-cases/{use-case}/`: `drep.csv`, `checkm2.tsv`, `checkm.tsv`, `gtdb.tsv`, `quast.tsv`, `bakta.tsv`, `coverm.tsv`, `kegg_pathway_completeness.tsv`, `metadata.tsv` |
-| Output | `../results/summary.tsv`, `../results/taxa_phyla.tsv` |
-| Output | `../results/combined_bar_plot.png`, `../results/combined_bar_plot.svg` |
+| Input | `../data/use-cases/{use-case}/{setup}/`: `checkm2.tsv`, `drep.tsv`, `gtdb.tsv`, for every setup of every use case |
+| Output | `../results/use-cases/summary.tsv`, `../results/use-cases/taxa_phyla.tsv` |
+| Output | `../results/use-cases/combined_bar_plot.png`, `../results/use-cases/combined_bar_plot.svg` |
 
 ### `explore-<use-case>-use-case.ipynb`
 
